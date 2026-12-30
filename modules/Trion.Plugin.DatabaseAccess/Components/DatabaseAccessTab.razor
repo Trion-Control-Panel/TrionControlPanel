@@ -1,0 +1,107 @@
+@* Settings → Server Control → Database access: what this module found about each game server's databases.
+   Other modules (the players' website) work on exactly this, so a server that cannot be opened here cannot
+   be used by them either, and the reason is shown. *@
+@inherits TrionComponentBase
+
+@inject IGameServers  Servers
+@inject IGameAccounts Accounts
+
+<CardStack>
+    <HelpText>@T("Trion reads each game server's databases and how its core keeps passwords from the server's own folder. Other modules, like the players' website, create accounts and check passwords through this.")</HelpText>
+
+    @if (_rows is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="Busy" OnClick="CheckAgainAsync">@T("Check again")</MudButton>
+
+        @if (_rows.Count == 0)
+        {
+            <EmptyState Text="@T("No game server is installed yet.")" Icon="@TrionIcons.GameServers" />
+        }
+
+        @foreach (var row in _rows)
+        {
+            <SettingsCard Title="@row.Server.Name" Icon="@TrionIcons.Database" Helper="@($"{row.Server.Core} · {ExpansionName(row.Server.Expansion)}")">
+                <Actions>
+                    @if (row.Realm is not null)
+                    {
+                        <StatusBadge State="StatusState.Up" Text="@T("Ready")" />
+                    }
+                    else
+                    {
+                        <StatusBadge State="StatusState.Down" Text="@T("Not available")" Title="@row.Problem" />
+                    }
+                </Actions>
+                <ChildContent>
+                    @if (row.Realm is { } realm)
+                    {
+                        <MudSimpleTable Dense="true">
+                            <tbody>
+                                <tr><td>@T("Account format")</td><td>@T(realm.AccountFormat)</td></tr>
+                                <tr><td>@T("Players sign in with")</td><td>@(realm.SignsInByEmail ? T("their e-mail address") : T("their account name"))</td></tr>
+                                <tr><td>@T("Longest password")</td><td>@T("{0} characters", realm.MaxPassword)</td></tr>
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true">@row.Problem</MudAlert>
+                    }
+                </ChildContent>
+            </SettingsCard>
+        }
+    }
+</CardStack>
+
+@code {
+    private sealed record Row(GameServerInfo Server, GameRealm? Realm, string? Problem);
+
+    private List<Row>? _rows;
+
+    private static readonly Dictionary<string, string> Expansions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["classic"] = "Classic",
+        ["vanilla"] = "Classic",
+        ["tbc"]     = "The Burning Crusade",
+        ["wotlk"]   = "Wrath of the Lich King",
+        ["cata"]    = "Cataclysm",
+        ["mop"]     = "Mists of Pandaria",
+        ["wod"]     = "Warlords of Draenor",
+        ["legion"]  = "Legion",
+        ["bfa"]     = "Battle for Azeroth",
+        ["sl"]      = "Shadowlands",
+        ["df"]      = "Dragonflight",
+        ["tww"]     = "The War Within",
+    };
+
+    private static string ExpansionName(string key) => Expansions.TryGetValue(key, out var name) ? name : key;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task CheckAgainAsync() => RunAsync(async () =>
+    {
+        Accounts.Reset();
+        await LoadAsync();
+    });
+
+    private async Task LoadAsync()
+    {
+        var rows = new List<Row>();
+        foreach (var server in await Servers.GetAsync(Disposing))
+        {
+            try
+            {
+                rows.Add(new Row(server, await Accounts.OpenAsync(server.Slug, Disposing), null));
+            }
+            catch (GameDataUnavailableException e)
+            {
+                // The reason, for the owner: no databases found, on another machine, still empty, MySQL down...
+                rows.Add(new Row(server, null, e.Message));
+            }
+        }
+        _rows = rows;
+    }
+}

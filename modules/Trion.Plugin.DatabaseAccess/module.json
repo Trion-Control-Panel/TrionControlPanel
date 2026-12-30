@@ -1,0 +1,6 @@
+{
+  "slug": "database-access",
+  "name": "Database Access",
+  "description": "Finds the databases of your game servers and lets other modules create accounts, check and change passwords and read characters, in the format each core uses.",
+  "author": "Trion"
+}
