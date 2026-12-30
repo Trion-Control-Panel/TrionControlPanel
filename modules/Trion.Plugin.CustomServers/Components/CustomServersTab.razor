@@ -1,0 +1,214 @@
+@* Settings → Server Control → Custom servers: servers the user set up or built themselves, added
+   by folder. Trion finds the programs in it (and says what stands in the way); Server Control
+   then starts them like a repack's. Removing one only forgets it. *@
+@using Trion.Plugins.Sdk.Platform
+@inherits TrionComponentBase
+
+@inject ICustomServers Servers
+@inject ISnackbar      Snackbar
+@inject IDialogService Dialogs
+
+<CardStack>
+    <HelpText>@T("Your own WoW servers: an AzerothCore, TrinityCore or CMaNGOS you built or set up yourself. Trion finds the world and auth programs in the folder; start them in Server Control like a repack. Their databases and configuration stay yours.")@(HostPlatform.IsLinux ? " " + T("On Linux Trion runs them as the user who owns the programs, never as root.") : "")</HelpText>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else
+    {
+        @foreach (var s in _servers)
+        {
+            var ready = s.WorldExecutable is { } w && File.Exists(w) && s.AuthExecutable is { } a && File.Exists(a);
+            <SettingsCard Title="@s.Name" Icon="@Icons.Material.Filled.Dns" Helper="@($"{EmulatorName(s.Emulator)} · {ExpansionName(s.Expansion)}")">
+                <Actions>
+                    <StatusBadge State="@(ready ? StatusState.Up : StatusState.Down)" Text="@(ready ? T("Ready") : T("Programs missing"))"
+                                 Title="@(ready ? null : T("A program is no longer in the folder: edit the server and check it again."))" />
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Edit"
+                               Disabled="Busy" OnClick="@(() => Edit(s))">@T("Edit")</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
+                               Disabled="Busy" OnClick="@(() => RemoveAsync(s))">@T("Remove")</MudButton>
+                </Actions>
+                <ChildContent>
+                    <MudSimpleTable Dense="true">
+                        <tbody>
+                            <tr><td>@T("Folder")</td><td><code>@s.Folder</code></td></tr>
+                            <tr><td>@T("World server")</td><td><code>@(s.WorldExecutable ?? "–")</code></td></tr>
+                            <tr><td>@T("Auth server")</td><td><code>@(s.AuthExecutable ?? "–")</code></td></tr>
+                        </tbody>
+                    </MudSimpleTable>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
+                               Href="settings?tab=server-control" Class="mt-2">@T("Start it in Server Control")</MudButton>
+                </ChildContent>
+            </SettingsCard>
+        }
+
+        <SettingsCard Title="@(_editing is null ? T("Add a server") : T("Edit {0}", _editing.Name))" Icon="@(_editing is null ? Icons.Material.Filled.Add : Icons.Material.Filled.Edit)"
+                      Helper="@T("Check the folder first: Trion shows which programs it would start.")">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_form.Name" Label="@T("Name")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                  HelperText="@T("As Server Control shows it")" MaxLength="60" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_form.Folder" Label="@T("Folder")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                  Placeholder="@(HostPlatform.IsWindows ? @"C:\Servers\azerothcore" : "/home/wow/azerothcore")"
+                                  HelperText="@T("The full path; the programs may be in it or one folder below (bin/)")" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudSelect T="string" @bind-Value="_form.Emulator" Label="@T("Emulator")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        @foreach (var e in Emulators)
+                        {
+                            <MudSelectItem Value="e">@EmulatorName(e)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudSelect T="string" @bind-Value="_form.Expansion" Label="@T("Expansion")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                        @foreach (var key in Expansions.Keys)
+                        {
+                            <MudSelectItem Value="key">@ExpansionName(key)</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_form.World" Label="@T("World server program (optional)")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                  HelperText="@T("Empty: Trion looks for worldserver or mangosd")" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField @bind-Value="_form.Auth" Label="@T("Auth server program (optional)")" Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true"
+                                  HelperText="@T("Empty: authserver, realmd or bnetserver")" />
+                </MudItem>
+            </MudGrid>
+
+            @if (_check is { } c)
+            {
+                @if (c.CanRun)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mt-3">
+                        @T("Trion would start:") <code>@c.WorldExecutable</code>, <code>@c.AuthExecutable</code>
+                    </MudAlert>
+                }
+                else
+                {
+                    @foreach (var p in c.Problems)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@p</MudAlert>
+                    }
+                }
+            }
+
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.FactCheck"
+                           Disabled="@(Busy || string.IsNullOrWhiteSpace(_form.Folder))" OnClick="CheckAsync">@T("Check folder")</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@(_editing is null ? Icons.Material.Filled.Add : Icons.Material.Filled.Save)"
+                           Disabled="@(Busy || _check is not { CanRun: true } || string.IsNullOrWhiteSpace(_form.Name))" OnClick="SaveAsync">@(_editing is null ? T("Add") : T("Save"))</MudButton>
+                @if (_editing is not null)
+                {
+                    <MudButton Variant="Variant.Text" Disabled="Busy" OnClick="Cancel">@T("Cancel")</MudButton>
+                }
+            </MudStack>
+        </SettingsCard>
+    }
+</CardStack>
+
+@code {
+    private static readonly string[] Emulators = ["AzerothCore", "TrinityCore", "CMaNGOS", "Other"];
+
+    // Expansion keys as the repack catalog uses them
+    private static readonly Dictionary<string, string> Expansions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["classic"] = "Classic (1.12.1)",
+        ["tbc"]     = "The Burning Crusade (2.4.3)",
+        ["wotlk"]   = "Wrath of the Lich King (3.3.5a)",
+        ["cata"]    = "Cataclysm (4.3.4)",
+        ["mop"]     = "Mists of Pandaria (5.4.8)",
+        ["legion"]  = "Legion (7.3.5)",
+        ["other"]   = "Another version",
+    };
+
+    private IReadOnlyList<CustomServer> _servers = [];
+    private CustomServer?      _editing;
+    private CustomServerCheck? _check;
+    private Form               _form = new();
+    private bool               _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        _loading = false;
+    }
+
+    private async Task LoadAsync() => _servers = await Servers.GetAllAsync(Disposing);
+
+    // The expansions keep their own names; only "another version" and "other" are words to translate
+    private string ExpansionName(string key) =>
+        string.Equals(key, "other", StringComparison.OrdinalIgnoreCase) ? T("Another version")
+        : Expansions.TryGetValue(key, out var n) ? n : key;
+
+    private string EmulatorName(string emulator) => emulator == "Other" ? T("Other") : emulator;
+
+    private CustomServerRequest Request() =>
+        new(_form.Name.Trim(), _form.Folder.Trim(), _form.Emulator, _form.Expansion, _form.World, _form.Auth);
+
+    private Task CheckAsync() => RunAsync(async () => _check = await Servers.CheckAsync(Request(), Disposing), Failed);
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        var saved = _editing is null
+            ? await Servers.AddAsync(Request(), Disposing)
+            : await Servers.UpdateAsync(_editing.Id, Request(), Disposing);
+        Snackbar.Add(_editing is null
+            ? T("{0} added. Start it in Settings under Server Control.", saved.Name)
+            : T("{0} saved. Start it in Settings under Server Control.", saved.Name), Severity.Success);
+        Cancel();
+        await LoadAsync();
+    }, Failed);
+
+    private void Edit(CustomServer s)
+    {
+        _editing = s;
+        _check   = null;
+        _form    = new Form
+        {
+            Name = s.Name, Folder = s.Folder,
+            Emulator  = Emulators.Contains(s.Emulator) ? s.Emulator : "Other",
+            Expansion = Expansions.ContainsKey(s.Expansion) ? s.Expansion : "other",
+            World = s.WorldExecutable is { } w ? Path.GetRelativePath(s.Folder, w) : null,
+            Auth  = s.AuthExecutable  is { } a ? Path.GetRelativePath(s.Folder, a) : null,
+        };
+    }
+
+    private void Cancel()
+    {
+        _editing = null;
+        _check   = null;
+        _form    = new Form();
+    }
+
+    private async Task RemoveAsync(CustomServer s)
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Remove {0}", s.Name),
+                T("Its servers are stopped and Trion forgets it. The folder {0} and its databases are kept.", s.Folder),
+                yesText: T("Remove"), cancelText: T("Cancel")) != true)
+            return;
+        await RunAsync(async () =>
+        {
+            await Servers.RemoveAsync(s.Id, Disposing);
+            if (_editing?.Id == s.Id) Cancel();
+            await LoadAsync();
+        }, Failed);
+    }
+
+    private void Failed(Exception e) => Snackbar.Add(e.Message, Severity.Error);
+
+    private sealed class Form
+    {
+        public string  Name      { get; set; } = "";
+        public string  Folder    { get; set; } = "";
+        public string  Emulator  { get; set; } = "AzerothCore";
+        public string  Expansion { get; set; } = "wotlk";
+        public string? World     { get; set; }
+        public string? Auth      { get; set; }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "slug": "custom-servers",
+  "name": "Custom Servers",
+  "description": "Add your own WoW servers (an AzerothCore, TrinityCore or CMaNGOS you built or set up yourself) on Windows and Linux, and start them in Server Control like a repack.",
+  "author": "Trion"
+}
