@@ -53,8 +53,10 @@ public sealed class AgentClient : IAgentClient, IDisposable
         int pid, DateTimeOffset expectedStartTime, CancellationToken ct = default)
     {
         var cmd  = new KillProcessCommand(pid, expectedStartTime);
+        // The agent waits up to 90 s for the program to shut down by itself before it kills it: a longer limit, and
+        // not exclusive, so other commands (status, the other server) are not held up meanwhile
         var resp = await SendAsync<KillProcessCommand, KillProcessResponse>(
-            AgentCommandType.KillProcess, cmd, null, ct);
+            AgentCommandType.KillProcess, cmd, null, ct, StopTimeout, exclusive: false);
         return resp?.Success ?? false;
     }
 
@@ -113,30 +115,60 @@ public sealed class AgentClient : IAgentClient, IDisposable
         return resp is not null;
     }
 
+    // Package installs can take many minutes; configuration writes a little while
+    private static readonly TimeSpan PackageTimeout = TimeSpan.FromMinutes(25);
+    private static readonly TimeSpan StopTimeout    = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan ConfigTimeout  = TimeSpan.FromMinutes(2);
+
+    public Task<PackageResponse?> RunPackageCommandAsync(PackageCommand command, CancellationToken ct = default) =>
+        SendAsync<PackageCommand, PackageResponse>(AgentCommandType.Package, command, null, ct, PackageTimeout, exclusive: false);
+
+    public Task<InfraConfigResponse?> WriteInfraConfigAsync(InfraConfigCommand command, CancellationToken ct = default) =>
+        SendAsync<InfraConfigCommand, InfraConfigResponse>(AgentCommandType.InfraConfig, command, null, ct, ConfigTimeout, exclusive: false);
+
+    // "install" downloads a package, so it gets the package timeout
+    public Task<FirewallResponse?> RunFirewallCommandAsync(FirewallCommand command, CancellationToken ct = default) =>
+        SendAsync<FirewallCommand, FirewallResponse>(AgentCommandType.Firewall, command, null, ct,
+            command.Action == "install" ? PackageTimeout : ConfigTimeout, exclusive: false);
+
+    public Task<Fail2banResponse?> RunFail2banCommandAsync(Fail2banCommand command, CancellationToken ct = default) =>
+        SendAsync<Fail2banCommand, Fail2banResponse>(AgentCommandType.Fail2ban, command, null, ct,
+            command.Action == "install" ? PackageTimeout : ConfigTimeout, exclusive: false);
+
+    // "deps" installs the build tools (a large download); the build itself runs on in its own unit
+    public Task<RepackBuildResponse?> RunRepackBuildCommandAsync(RepackBuildCommand command, CancellationToken ct = default) =>
+        SendAsync<RepackBuildCommand, RepackBuildResponse>(AgentCommandType.RepackBuild, command, null, ct,
+            command.Action == "deps" ? PackageTimeout : ConfigTimeout, exclusive: false);
+
     // -- Core send/receive -----------------------------------------------------
 
     private async Task<TResponse?> SendAsync<TCommand, TResponse>(
         string commandType,
         TCommand body,
         string? pnToken,
-        CancellationToken ct)
+        CancellationToken ct,
+        TimeSpan? timeoutOverride = null,
+        bool exclusive = true)
         where TCommand  : class
         where TResponse : class
     {
-        var payload    = JsonSerializer.Serialize(body);
+        var payload    = JsonSerializer.Serialize(body, Json);
         var timestamp  = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var hmac       = Sign($"{timestamp}:{commandType}{payload}", _opts.HmacSharedKey);
         var command    = new AgentCommand(commandType, payload, hmac, pnToken, timestamp);
-        var request = JsonSerializer.Serialize(command);
+        var request = JsonSerializer.Serialize(command, Json);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(_opts.TimeoutSeconds));
+        timeout.CancelAfter(timeoutOverride ?? TimeSpan.FromSeconds(_opts.TimeoutSeconds));
 
-        await _gate.WaitAsync(timeout.Token);
+        // Each request is its own connection and the agent serves them in parallel; the gate
+        // only keeps quick commands in order. Long ones (package installs) skip it, so they
+        // never hold up server start/stop.
+        if (exclusive) await _gate.WaitAsync(timeout.Token);
         try
         {
             var responseJson = await SendWithRetryAsync(request, timeout.Token);
-            var envelope     = JsonSerializer.Deserialize<AgentResponse>(responseJson);
+            var envelope     = JsonSerializer.Deserialize<AgentResponse>(responseJson, Json);
 
             if (envelope is null || !envelope.Success || envelope.Payload is null)
             {
@@ -145,11 +177,11 @@ public sealed class AgentClient : IAgentClient, IDisposable
                 return null;
             }
 
-            return JsonSerializer.Deserialize<TResponse>(envelope.Payload);
+            return JsonSerializer.Deserialize<TResponse>(envelope.Payload, Json);
         }
         finally
         {
-            _gate.Release();
+            if (exclusive) _gate.Release();
         }
     }
 
@@ -179,7 +211,13 @@ public sealed class AgentClient : IAgentClient, IDisposable
             }
         }
 
-        throw new IOException($"Agent unreachable after {MaxRetries} attempts", last);
+        // Shown as is in the UI (e.g. a PHP switch): say what is missing and how to fix it
+        throw new IOException(RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? "Trion Agent is not running, and starting and stopping game servers needs it. Trion starts it itself " +
+              "(agent\\Trion.Agent.exe in its folder): restart Trion, and install it again if that folder is missing."
+            : "Trion Agent is not running. Installing, switching versions and starting or stopping services need it, " +
+              "because they run as root: sudo systemctl start trion-agent (installed with deploy/linux/trion-agent.service).",
+            last);
     }
 
     private async Task<string> SendOnceAsync(byte[] requestBytes, CancellationToken ct)
@@ -245,6 +283,13 @@ public sealed class AgentClient : IAgentClient, IDisposable
     }
 
     // -- HMAC (inlined to avoid referencing Trion.Agent from Trion.Platform) --
+
+    // The agent's wire format (Trion.Agent/Json/AgentJsonContext.cs): camelCase, nulls left out.
+    // With the default PascalCase the agent read no field at all and refused every command.
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
 
     private static string Sign(string payload, string key)
     {

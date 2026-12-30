@@ -4,13 +4,15 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Trion.Core.Abstractions.Settings;
 using Trion.Core.Logging;
+using Trion.Core.Setup;
 
 namespace Trion.Platform.Linux;
 
 [SupportedOSPlatform("linux")]
 public sealed class LinuxSecretStore : ISecretStore
 {
-    private const string FallbackPath = "/var/lib/trion/.secrets";
+    // /var/lib/trion/.secrets under the service; ~/.local/share/trion/.secrets for a portable copy
+    private static string FallbackPath => Path.Combine(LinuxStateDirectory.Path, ".secrets");
     private const int    AesKeySize   = 32; // 256-bit
     private const int    NonceSIze    = 12; // AES-GCM standard nonce
     private const int    TagSize      = 16; // AES-GCM authentication tag
