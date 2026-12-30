@@ -13,8 +13,6 @@
 
 </div>
 
-## Hello
-
 Trion Control Panel installs, starts and looks after a private World of Warcraft emulator server
 (AzerothCore, TrinityCore and its forks, CMaNGOS, vMaNGOS, AscEmu) together with the MySQL database
 and the web server it needs. It runs as a service on the machine that hosts the game server, and
@@ -22,7 +20,7 @@ you use it in a browser; on Windows it also comes with `Trion.exe`, a window wit
 
 Trion itself is small: every feature is a module you add inside it.
 
-## Read more
+## Documentation
 
 | Page | What is in it |
 |---|---|
@@ -33,13 +31,13 @@ Trion itself is small: every feature is a module you add inside it.
 | [Security](docs/SECURITY.md) | How Trion is protected, where secrets belong, how to report a vulnerability |
 | [Contributing](docs/CONTRIBUTING.md) | How to send a change |
 
-## Goodbye
+## License
 
 Distributed under the terms of the [LICENSE](LICENSE). Trion contains no game data and no game art;
 World of Warcraft is a trademark of Blizzard Entertainment, and this project is not affiliated with it.
 
 <div align="center">
 
-Made with care by FlyingPhoenix. Thank you for stopping by.
+Made with care by FlyingPhoenix
 
 </div>
