@@ -6,8 +6,11 @@ on:
   pull_request:
     branches: [ main, dev ]
 
+permissions:
+  contents: read
+
 jobs:
-  # ── Windows: full solution including WPF Desktop + Updater ──────────────────
+  # Windows: the whole solution, Trion.exe (WebView2 window) included
   build-windows:
     name: Build & Test (Windows)
     runs-on: windows-latest
@@ -16,28 +19,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 9
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
-
-      - name: Install .NET workloads
-        run: dotnet workload install aspire wasm-tools
+          dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore src/Trion.sln
+        run: dotnet restore Trion.sln
 
       - name: Build
-        run: dotnet build src/Trion.sln -c Release --no-restore
+        run: dotnet build Trion.sln -c Release --no-restore
 
       - name: Test
-        run: dotnet test src/Trion.sln -c Release --no-build --logger trx --collect:"XPlat Code Coverage"
-
-      - name: Publish Desktop (Windows only)
-        run: dotnet publish src/Trion.Desktop/Trion.Desktop.csproj -c Release -o artifacts/desktop
-
-      - name: Publish Web
-        run: dotnet publish src/Trion.Web/Trion.Web.csproj -c Release -o artifacts/web
+        run: dotnet test Trion.sln -c Release --no-build --logger trx
 
       - name: Upload test results
         if: always()
@@ -46,25 +40,7 @@ jobs:
           name: test-results-windows
           path: '**/*.trx'
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: '**/coverage.cobertura.xml'
-
-      - name: Upload Desktop artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Trion-Desktop-windows
-          path: artifacts/desktop
-
-      - name: Upload Web artifact (Windows)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Trion-Web-windows
-          path: artifacts/web
-
-  # ── Linux: cross-platform projects only — no WPF / Windows TFM ──────────────
+  # Linux: the cross-platform projects
   build-linux:
     name: Build & Test (Linux)
     runs-on: ubuntu-latest
@@ -73,46 +49,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET 9
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
 
-      - name: Install .NET workloads
-        run: dotnet workload install aspire wasm-tools
-
-      - name: Restore (cross-platform)
+      - name: Build
         run: |
-          dotnet restore src/Trion.Core/Trion.Core.csproj
-          dotnet restore src/Trion.API/Trion.API.csproj
-          dotnet restore src/Trion.Agent/Trion.Agent.csproj
-          dotnet restore src/Trion.Platform/Trion.Platform.csproj
-          dotnet restore src/Trion.UI/Trion.UI.csproj
-          dotnet restore src/Trion.Web/Trion.Web.csproj
-          dotnet restore tests/Trion.Core.Tests/Trion.Core.Tests.csproj
-          dotnet restore tests/Trion.Agent.Tests/Trion.Agent.Tests.csproj
-          dotnet restore tests/Trion.Platform.Tests/Trion.Platform.Tests.csproj
+          dotnet build src/Trion.Web/Trion.Web.csproj     -c Release
+          dotnet build src/Trion.Agent/Trion.Agent.csproj -c Release
+          dotnet build src/Trion.API/Trion.API.csproj     -c Release
 
-      - name: Build (cross-platform)
+      - name: Test
         run: |
-          dotnet build src/Trion.Core/Trion.Core.csproj     -c Release --no-restore
-          dotnet build src/Trion.API/Trion.API.csproj       -c Release --no-restore
-          dotnet build src/Trion.Agent/Trion.Agent.csproj   -c Release --no-restore
-          dotnet build src/Trion.Platform/Trion.Platform.csproj -c Release --no-restore
-          dotnet build src/Trion.UI/Trion.UI.csproj         -c Release --no-restore
-          dotnet build src/Trion.Web/Trion.Web.csproj       -c Release --no-restore
-          dotnet build tests/Trion.Core.Tests/Trion.Core.Tests.csproj         -c Release --no-restore
-          dotnet build tests/Trion.Agent.Tests/Trion.Agent.Tests.csproj       -c Release --no-restore
-          dotnet build tests/Trion.Platform.Tests/Trion.Platform.Tests.csproj -c Release --no-restore
-
-      - name: Test (cross-platform)
-        run: |
-          dotnet test tests/Trion.Core.Tests/Trion.Core.Tests.csproj         -c Release --no-build --logger trx --collect:"XPlat Code Coverage"
-          dotnet test tests/Trion.Agent.Tests/Trion.Agent.Tests.csproj       -c Release --no-build --logger trx --collect:"XPlat Code Coverage"
-          dotnet test tests/Trion.Platform.Tests/Trion.Platform.Tests.csproj -c Release --no-build --logger trx --collect:"XPlat Code Coverage"
-
-      - name: Publish Web
-        run: dotnet publish src/Trion.Web/Trion.Web.csproj -c Release -o artifacts/web
+          dotnet test tests/Trion.Core.Tests/Trion.Core.Tests.csproj         -c Release --logger trx
+          dotnet test tests/Trion.Agent.Tests/Trion.Agent.Tests.csproj       -c Release --logger trx
+          dotnet test tests/Trion.Platform.Tests/Trion.Platform.Tests.csproj -c Release --logger trx
 
       - name: Upload test results
         if: always()
@@ -120,15 +72,3 @@ jobs:
         with:
           name: test-results-linux
           path: '**/*.trx'
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@v4
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: '**/coverage.cobertura.xml'
-
-      - name: Upload Web artifact (Linux)
-        uses: actions/upload-artifact@v4
-        with:
-          name: Trion-Web-linux
-          path: artifacts/web

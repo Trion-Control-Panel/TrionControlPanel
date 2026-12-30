@@ -1,0 +1,24 @@
+<Project>
+  <!--
+    Every .NET project of this repository (MSBuild finds this file from any folder below it; no project has a
+    Directory.Build.targets of its own, so nothing hides it).
+
+    Refuses to build with an SDK whose bundled runtime is older than the newest security release we know of.
+    Trion.Web, Trion Agent, the RepackService and the Discord bot are published self-contained: they carry the
+    runtime of the SDK that built them, so an old SDK ships the old holes in a new release.
+
+    10.0.16 (2026-12-08): 23 CVEs, among them Blazor Server data seen across circuits (CVE-2026-133297), Kestrel
+    and ASP.NET Core denial of service, Linux TLS certificate checks and channel binding, QUIC remote code execution,
+    and the SDK's NuGet client (CVE-2026-136567). Fixed SDKs: 10.0.405, 10.0.116.
+    Raise TrionMinimumRuntime with each .NET security release.
+  -->
+  <PropertyGroup>
+    <TrionMinimumRuntime>10.0.16</TrionMinimumRuntime>
+    <_TrionBundledRuntime>$([System.Text.RegularExpressions.Regex]::Match('$(BundledNETCoreAppPackageVersion)', '^\d+\.\d+\.\d+').Value)</_TrionBundledRuntime>
+  </PropertyGroup>
+
+  <Target Name="TrionRequirePatchedSdk" BeforeTargets="CollectPackageReferences;Restore;Build"
+          Condition="'$(_TrionBundledRuntime)' != '' and '$(TrionAllowUnpatchedSdk)' != 'true' and $([MSBuild]::VersionLessThan('$(_TrionBundledRuntime)', '$(TrionMinimumRuntime)'))">
+    <Error Text="This .NET SDK ($(NETCoreSdkVersion)) carries runtime $(BundledNETCoreAppPackageVersion), older than $(TrionMinimumRuntime), which has security fixes our self-contained releases need. Install SDK 10.0.405 (or 10.0.116) or newer: https://dotnet.microsoft.com/download/dotnet/10.0 (docker: docker pull mcr.microsoft.com/dotnet/sdk:10.0). Only for a look at old code: -p:TrionAllowUnpatchedSdk=true." />
+  </Target>
+</Project>
