@@ -26,7 +26,7 @@ Trion itself is small: every feature is a module you add inside it.
 |---|---|
 | [Setup](docs/SETUP.md) | Build and run this source, the server Trion talks to, the API it needs, signing keys |
 | [Modules](docs/MODULES.md) | What Trion does, module by module, and how to write one |
-| [Module sources](modules/README.md) | The twelve modules in this repository and how to build them |
+| [Module sources](modules/README.md) | The thirteen modules in this repository and how to build them |
 | [Architecture](docs/ARCHITECTURE.md) | The projects and how they fit together |
 | [Build and test](docs/BUILD.md) | The commands for Windows and Linux |
 | [Security](docs/SECURITY.md) | How Trion is protected, where secrets belong, how to report a vulnerability |

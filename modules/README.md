@@ -12,6 +12,7 @@ Every feature of Trion Control Panel is a module: a Razor class library that ref
 | `Trion.Plugin.WebServer` | Web Server (nginx, PHP, the game website) | Windows, Linux | Database Access |
 | `Trion.Plugin.DatabaseAccess` | Database Access | Windows, Linux | |
 | `Trion.Plugin.DatabaseEditor` | Database Editor | Windows, Linux | Database Access |
+| `Trion.Plugin.Backup` | Backup (databases and configuration files, to a folder, S3, WebDAV or a second MySQL server) | Windows, Linux | |
 | `Trion.Plugin.Firewall` | Firewall | Linux | |
 | `Trion.Plugin.Fail2ban` | Fail2ban | Linux | |
 | `Trion.Plugin.DdnsSettings` | DDNS | Windows, Linux | |
