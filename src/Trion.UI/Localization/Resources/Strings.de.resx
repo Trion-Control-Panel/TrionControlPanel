@@ -127,15 +127,18 @@
   <data name="Nav_Installer" xml:space="preserve"><value>Installationsprogramm</value></data>
   <data name="Nav_DdnsSettings" xml:space="preserve"><value>DDNS-Einstellungen</value></data>
   <data name="Nav_SignIn" xml:space="preserve"><value>Anmelden</value></data>
+  <data name="Nav_SignOut" xml:space="preserve"><value>Abmelden</value></data>
   <data name="Nav_Discord" xml:space="preserve"><value>Discord</value></data>
   <data name="Nav_Support" xml:space="preserve"><value>Unterstützung</value></data>
   <data name="Nav_Donate" xml:space="preserve"><value>Spenden</value></data>
+  <data name="Nav_Website" xml:space="preserve"><value>Webseite</value></data>
 
   <!-- Dashboard page -->
   <data name="Page_Dashboard" xml:space="preserve"><value>Dashboard</value></data>
   <data name="Page_DashboardSubtitle" xml:space="preserve"><value>Systemübersicht &amp; Serverstatus</value></data>
   <data name="Section_ServiceStatus" xml:space="preserve"><value>DIENSTSTATUS</value></data>
   <data name="Section_MachineResources" xml:space="preserve"><value>MASCHINENRESSOURCEN</value></data>
+
 
   <!-- Login page -->
   <data name="Login_Username" xml:space="preserve"><value>Benutzername</value></data>
@@ -144,4 +147,5 @@
   <data name="Login_Required" xml:space="preserve"><value>Benutzername und Passwort sind erforderlich.</value></data>
   <data name="Login_Failed" xml:space="preserve"><value>Anmeldung fehlgeschlagen.</value></data>
   <data name="Login_Error" xml:space="preserve"><value>Ein unerwarteter Fehler ist aufgetreten. Bitte versuche es erneut.</value></data>
+  <data name="Login_PhoenixHint" xml:space="preserve"><value>Verwende dein Trion-Konto oder das mit diesem Trion verknüpfte Phoenix-Website-Konto.</value></data>
 </root>

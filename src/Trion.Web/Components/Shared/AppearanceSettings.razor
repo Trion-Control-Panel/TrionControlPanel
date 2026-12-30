@@ -1,0 +1,44 @@
+@* Settings -> Appearance: how the login page looks. *@
+@using Trion.Web.Services
+@inject Trion.Core.Abstractions.Settings.ISettingsRepository SettingsRepo
+@inject ISnackbar Snackbar
+
+<div class="tg-set-stack">
+    <SettingsCard Title="Login page" Icon="@Icons.Material.Filled.AutoAwesome"
+                  Helper="What everyone sees before signing in: the animated portal, or a plain login form if the animation is not to your liking.">
+        <MudRadioGroup T="LoginStyle" Value="_style" ValueChanged="SetStyleAsync" Disabled="_loading">
+            <MudRadio T="LoginStyle" Value="LoginStyle.PortalIntro" Color="Color.Primary">
+                Portal with intro: "Step through the portal" first, then the login form appears out of it
+            </MudRadio>
+            <MudRadio T="LoginStyle" Value="LoginStyle.Portal" Color="Color.Primary">
+                Portal: the scene, straight to the login form
+            </MudRadio>
+            <MudRadio T="LoginStyle" Value="LoginStyle.Plain" Color="Color.Primary">
+                Plain: a simple login form, no scene and no animation
+            </MudRadio>
+        </MudRadioGroup>
+    </SettingsCard>
+</div>
+
+@code {
+    private LoginStyle _style = LoginStyle.PortalIntro;
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _style   = await LoginPortal.StyleAsync(SettingsRepo);
+        _loading = false;
+    }
+
+    private async Task SetStyleAsync(LoginStyle style)
+    {
+        _style = style;
+        await LoginPortal.SetStyleAsync(SettingsRepo, style);
+        Snackbar.Add(style switch
+        {
+            LoginStyle.PortalIntro => "The login page opens with the portal intro.",
+            LoginStyle.Portal      => "The login page shows the portal and opens straight to the login form.",
+            _                      => "The login page is a plain login form.",
+        }, Severity.Success);
+    }
+}

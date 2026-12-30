@@ -1,0 +1,31 @@
+@* Says on every page while Flying Phoenix is in maintenance (Trion.Core PhoenixMaintenance, told by the heartbeat),
+   so nobody takes failing downloads or sign-ins for a fault of their Trion and reports a bug. *@
+@using Trion.Core.Services.Phoenix
+@implements IDisposable
+@inject PhoenixMaintenance Maintenance
+
+@if (Maintenance.Kind == PhoenixMaintenanceKind.Api)
+{
+    <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Dense="true" Class="mb-4" Icon="@Icons.Material.Filled.Construction">
+        <b>Flying Phoenix is in maintenance.</b>
+        @if (Maintenance.Message is not null) { <text> @Maintenance.Message</text> }
+        Until it is back, signing in with Phoenix, the module store, repack downloads and update checks do not work.
+        Your game servers are not affected, and nothing is wrong with your Trion: no bug report is needed.
+    </MudAlert>
+}
+else if (Maintenance.Kind == PhoenixMaintenanceKind.Website)
+{
+    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Dense="true" Class="mb-4" Icon="@Icons.Material.Filled.Construction">
+        <b>The Flying Phoenix website is in maintenance.</b>
+        @if (Maintenance.Message is not null) { <text> @Maintenance.Message</text> }
+        Trion keeps working; only the website is closed for now.
+    </MudAlert>
+}
+
+@code {
+    protected override void OnInitialized() => Maintenance.Changed += OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Maintenance.Changed -= OnChanged;
+}

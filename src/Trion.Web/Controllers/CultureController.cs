@@ -1,8 +1,10 @@
 ﻿using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.Mvc;
 
+// Open without signing in: the login page has a language switch too
 [ApiController]
 [Route("[controller]")]
+[Microsoft.AspNetCore.Authorization.AllowAnonymous]
 public class CultureController : Controller
 {
     [HttpGet("Set")]

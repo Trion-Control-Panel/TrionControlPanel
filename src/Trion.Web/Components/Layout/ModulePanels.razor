@@ -1,0 +1,58 @@
+@* Panels added by modules (PluginPanel, and the older PluginFooterPanel) for one place:
+   Top (a bar under the top panel), Bottom (the bar along the bottom of the window, e.g. the
+   Server Control module's start/stop buttons) or Side (a column of cards right of the page).
+   Nothing is rendered while no module adds a panel there; the layout makes room with :has().
+   Follows modules being installed and removed while Trion runs. *@
+@using Trion.Plugins.Sdk
+@inject Trion.Core.Plugins.PluginNavRegistry Registry
+@implements IDisposable
+
+@if (Registry.Panels(Placement) is { Count: > 0 } panels)
+{
+    @switch (Placement)
+    {
+        case PanelPlacement.Side:
+            <aside class="tg-sidepanel" aria-label="Module panels">
+                @foreach (var p in panels)
+                {
+                    <section class="tg-sidepanel-card">
+                        @if (p.Title is not null)
+                        {
+                            <header class="tg-sidepanel-head">
+                                @if (p.Icon is not null)
+                                {
+                                    <MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Resolve(p.Icon)" />
+                                }
+                                <span>@p.Title</span>
+                            </header>
+                        }
+                        <DynamicComponent Type="p.Component" />
+                    </section>
+                }
+            </aside>
+            break;
+
+        default:
+            var top = Placement == PanelPlacement.Top;
+            <div class="@(top ? "tg-toppanel" : "tg-footer") tg-glass" role="region"
+                 aria-label="@(top ? "Module bar" : "Server controls")">
+                @foreach (var p in panels)
+                {
+                    <div class="tg-footer-panel">
+                        <DynamicComponent Type="p.Component" />
+                    </div>
+                }
+            </div>
+            break;
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public PanelPlacement Placement { get; set; }
+
+    protected override void OnInitialized() => Registry.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Registry.Changed -= OnChanged;
+}

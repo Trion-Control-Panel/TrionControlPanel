@@ -1,9 +1,38 @@
+@* Module pages come and go while Trion runs (ModuleRuntime): the router re-reads the
+   loaded module assemblies whenever the loader changes. SignInGate keeps every page
+   behind the sign-in. *@
 @inject Trion.Core.Plugins.PluginLoader PluginLoader
+@inject Trion.Web.Auth.ClientAddress Client
+@implements IDisposable
 
 <Router AppAssembly="typeof(Program).Assembly"
-        AdditionalAssemblies="PluginLoader.Assemblies">
+        AdditionalAssemblies="_assemblies">
     <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        <SignInGate PageType="routeData.PageType">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+        </SignInGate>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>
+
+@code {
+    private System.Reflection.Assembly[] _assemblies = [];
+
+    /// <summary>The browser's address, from App.razor's page request.</summary>
+    [Parameter] public string? ClientIp { get; set; }
+
+    protected override void OnInitialized()
+    {
+        if (!string.IsNullOrEmpty(ClientIp)) Client.Ip = ClientIp;
+        _assemblies = [.. PluginLoader.Assemblies];
+        PluginLoader.Changed += OnModulesChanged;
+    }
+
+    private void OnModulesChanged() => InvokeAsync(() =>
+    {
+        _assemblies = [.. PluginLoader.Assemblies];
+        StateHasChanged();
+    });
+
+    public void Dispose() => PluginLoader.Changed -= OnModulesChanged;
+}

@@ -1,0 +1,115 @@
+@* Settings → Trion's database (?tab=storage): where Trion keeps its settings (trion-db.json, SettingsStorage), and for
+   installs still on SQLite the move to the MySQL Trion manages: a database and user of its own,
+   every setting copied over, settings.db kept as a backup, then a restart. *@
+@using MySqlConnector
+@using Trion.Core.Abstractions.Settings
+@using Trion.Core.Database
+@using Trion.Core.Setup
+@using Trion.Plugins.Sdk.Infrastructure
+@inherits TrionComponentBase
+
+@inject ISettingsRepository     Settings
+@inject IInfrastructureServices Infra
+@inject TrionWebRestarter       Restarter
+@inject IDialogService          Dialogs
+@inject ISnackbar               Snackbar
+
+<div class="tg-set-stack">
+@if (_config.IsMySql)
+{
+    var cs = new MySqlConnectionStringBuilder(_config.ConnectionString);
+    <SettingsCard Title="MySQL" Icon="@Icons.Material.Filled.Storage"
+                  Helper="@(_config.Managed ? "Trion keeps its own settings here: in the MySQL it installed and runs, the same one the repacks use." : "Trion keeps its own settings here: in a MySQL server you set up.")">
+        <Actions><StatusBadge State="StatusState.Up" Text="In use" /></Actions>
+        <ChildContent>
+            <MudSimpleTable Dense="true" Elevation="0" Class="tg-storage-table">
+                <tbody>
+                    <tr><td>Server</td><td>@cs.Server:@cs.Port</td></tr>
+                    <tr><td>Database</td><td>@cs.Database</td></tr>
+                    <tr><td>User</td><td>@cs.UserID</td></tr>
+                </tbody>
+            </MudSimpleTable>
+        </ChildContent>
+    </SettingsCard>
+}
+else
+{
+    var db = Database();
+    <SettingsCard Title="SQLite" Icon="@Icons.Material.Filled.Description" Helper="@($"Trion keeps its own settings here: {SqlitePath}")">
+        <Actions><StatusBadge State="StatusState.Up" Text="In use" /></Actions>
+    </SettingsCard>
+
+    <SettingsCard Title="Move settings to MySQL" Icon="@Icons.Material.Filled.DriveFileMove"
+                  Helper="Trion needs MySQL for the repacks anyway. Keeping its settings there too means one database to back up.">
+        @if (_moved is { } count)
+        {
+            <MudAlert Severity="Severity.Success" Dense="true" Class="mb-3">
+                Moved @count settings to the '@SettingsStorage.DatabaseName' database. Restart Trion Control Panel to use it;
+                until then changes still go to SQLite. settings.db stays as a backup.
+            </MudAlert>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.RestartAlt"
+                       OnClick="Restart">Restart now</MudButton>
+        }
+        else if (db is not { IsInstalled: true })
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                Install MySQL first: Settings → MySQL → Installation (the Infrastructure module).
+            </MudText>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mb-3">
+                Creates a database and user named '@SettingsStorage.DatabaseName' in Trion's MySQL, copies every setting
+                there and switches Trion over after a restart. settings.db is kept as a backup.
+            </MudText>
+            @if (!db.IsProcessRunning)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mb-2">MySQL is stopped: start it first.</MudText>
+            }
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.DriveFileMove"
+                       Disabled="@(Busy || !db.IsProcessRunning)" OnClick="MoveAsync">Move settings to MySQL</MudButton>
+            @if (Busy)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-3" />
+            }
+        }
+    </SettingsCard>
+}
+</div>
+
+@code {
+    private SettingsStorageConfig _config = SettingsStorage.Read();
+    private int? _moved;
+
+    private static string SqlitePath => TrionPaths.Data("settings.db");
+
+    protected override void OnInitialized() => Every(TimeSpan.FromSeconds(5), () => { });
+
+    private InfraServiceStatus? Database() =>
+        Infra.GetStatuses().FirstOrDefault(s => s.Service == InfraService.Database && s.IsManaged);
+
+    private async Task MoveAsync()
+    {
+        var ok = await Dialogs.ShowMessageBoxAsync("Move settings to MySQL",
+            $"Copy every setting to a new '{SettingsStorage.DatabaseName}' database in Trion's MySQL and use it from the next start? " +
+            "From then on Trion needs MySQL running to start (Trion starts its own MySQL itself on Windows).",
+            yesText: "Move", cancelText: "Cancel");
+        if (ok != true) return;
+
+        await RunAsync(async () =>
+        {
+            if (Settings is not Trion.Core.Settings.SettingsRepository sqlite)
+                throw new InvalidOperationException("The settings are not in SQLite.");
+            var admin = await SettingsStorage.FindAdminConnectionAsync(Settings, Disposing)
+                ?? throw new InvalidOperationException("Trion could not log in to MySQL as administrator.");
+            var cs = await SettingsStorage.ProvisionAsync(admin, Disposing);
+            _moved = await SettingsStorage.CopyAllAsync(sqlite, new MySqlSettingsRepository(cs), Disposing);
+            SettingsStorage.Write(new SettingsStorageConfig("mysql", cs, Managed: true));
+        }, ex => Snackbar.Add($"Could not move the settings: {ex.Message}", Severity.Error));
+    }
+
+    private void Restart()
+    {
+        if (Restarter.Restart() is { } error) Snackbar.Add(error, Severity.Error);
+    }
+}

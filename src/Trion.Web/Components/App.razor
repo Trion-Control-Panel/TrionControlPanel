@@ -3,24 +3,45 @@
 
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <base href="/" />  
-    <link rel="stylesheet" 
-          href="https://fonts.googleapis.com/css?family=Roboto:300,400,500,700&display=swap" />
-
     <link href=@Assets["_content/MudBlazor/MudBlazor.min.css"] rel="stylesheet" />
     <ImportMap />
-    <link rel="stylesheet" href="css/trion.css" />
+    @* Trion's look, one file per area (wwwroot/css/trion). The order matters: later files
+       override earlier ones (breakpoints over the rest, the tablet surfaces last). *@
+    <link rel="stylesheet" href=@Assets["css/trion/tokens.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/glass.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/shell.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/page.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/components.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/mudblazor.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/login.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/responsive.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/motion.css"] />
+    <link rel="stylesheet" href=@Assets["css/trion/surfaces.css"] />
+    <script src=@Assets["js/trion-shell.js"]></script>
     <link rel="icon" type="image/svg+xml" href="trion-logo.svg" />
     <link rel="alternate icon" type="image/ico" href="favicon.ico" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 
 <body>
-    <Routes @rendermode="InteractiveServer" />
+    <Routes @rendermode="InteractiveServer" ClientIp="@ClientIp" />
+    <ReconnectModal />
     <script src="_framework/blazor.web.js"></script>
     <script src=@Assets["_content/MudBlazor/MudBlazor.min.js"]></script>
-    <script src="js/idle-logout.js"></script>
+    <script src=@Assets["js/idle-logout.js"]></script>
+    <script src=@Assets["js/trion-window.js"]></script>
+    <script src=@Assets["js/trion-upload.js"]></script>
 </body>
 
 </html>
+
+@code {
+    // The page request's address, for the circuit (see Auth/ClientAddress.cs)
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private string ClientIp => HttpContext?.Connection.RemoteIpAddress is { } ip
+        ? (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString()
+        : "";
+}

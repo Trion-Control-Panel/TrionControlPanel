@@ -1,0 +1,164 @@
+@* Links a Phoenix website account to this install: a Phoenix sign-in (password, then
+   the 2FA code Phoenix asks for). Phoenix issues this install its own key, which
+   unlocks the account's tier and points, and on a local-account install the linked
+   account can then also sign in to Trion. *@
+@using Trion.Core.Auth
+@inject PhoenixIdentityService PhoenixIdentity
+
+<MudDialog Visible="Visible" VisibleChanged="SetVisibleAsync" Options="Options">
+    <TitleContent>
+        @* Like a SettingsCard's head: the icon tile, the title and where it signs in *@
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
+            <IconBadge Icon="@Icons.Material.Filled.Link" />
+            <div>
+                <MudText Typo="Typo.h6">Link Phoenix account</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@Site</MudText>
+            </div>
+        </MudStack>
+    </TitleContent>
+    <DialogContent>
+        <HelpText>Sign in with your @Site account. Trion gets a key of its own for it.</HelpText>
+        <MudStack Spacing="1" Class="mt-3 mb-4">
+            @foreach (var (icon, text) in Benefits)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@icon" Size="Size.Small" Color="Color.Primary" />
+                    <MudText Typo="Typo.body2">@text</MudText>
+                </MudStack>
+            }
+        </MudStack>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_error</MudAlert>
+        }
+
+        <MudStack Spacing="3">
+            <MudTextField @bind-Value="_username" Label="Phoenix username" Variant="Variant.Outlined"
+                          Disabled="@(_challengeToken is not null || _busy)" FullWidth="true" autocomplete="username" />
+            <MudTextField @bind-Value="_password" Label="Password" Variant="Variant.Outlined"
+                          InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                          Adornment="Adornment.End" AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                          OnAdornmentClick="() => _showPassword = !_showPassword" AdornmentAriaLabel="Show the password"
+                          Disabled="@(_challengeToken is not null || _busy)" FullWidth="true" autocomplete="current-password"
+                          OnKeyUp="SubmitOnEnterAsync" />
+
+            @if (_challengeToken is not null)
+            {
+                <TwoFactorCodeField Type="@_challengeType" @bind-Code="_code" />
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Text" OnClick="() => SetVisibleAsync(false)" Disabled="_busy">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="LinkAsync" Disabled="_busy"
+                   StartIcon="@(_busy ? null : _challengeToken is null ? Icons.Material.Filled.Link : Icons.Material.Filled.VerifiedUser)">
+            @if (_busy)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            @(_challengeToken is null ? "Link" : "Verify")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Raised after the account is linked.</summary>
+    [Parameter] public EventCallback OnLinked { get; set; }
+
+    private static readonly DialogOptions Options = new()
+    {
+        Position         = DialogPosition.Center,
+        MaxWidth         = MaxWidth.ExtraSmall,
+        FullWidth        = true,
+        CloseButton      = true,
+        CloseOnEscapeKey = true,
+    };
+
+    // The Phoenix this install talks to (live or beta), as people know it: its host name
+    private static string Site =>
+        Uri.TryCreate(Trion.Core.Constants.PhoenixBackend.Host, UriKind.Absolute, out var uri) ? uri.Host : "Phoenix";
+
+    // What linking gives, shown above the sign-in
+    private static readonly (string Icon, string Text)[] Benefits =
+    [
+        (Icons.Material.Filled.Storefront, "Every module your account's tier allows, in the store."),
+        (Icons.Material.Filled.Login,      "Sign in to Trion with this account too."),
+        (Icons.Material.Filled.Key,        "A key of Trion's own, which you can revoke on the website."),
+    ];
+
+    private bool    _showPassword;
+    private string  _username = string.Empty;
+    private string  _password = string.Empty;
+    private string  _code     = string.Empty;
+    private string? _challengeToken;
+    private string? _challengeType;
+    private string? _error;
+    private bool    _busy;
+
+    private async Task SetVisibleAsync(bool visible)
+    {
+        if (!visible)
+        {
+            // Start fresh next time; the password is never kept
+            (_password, _code, _challengeToken, _error, _showPassword) = (string.Empty, string.Empty, null, null, false);
+        }
+        Visible = visible;
+        await VisibleChanged.InvokeAsync(visible);
+    }
+
+    private async Task SubmitOnEnterAsync(KeyboardEventArgs e)
+    {
+        if (e.Key is "Enter" or "NumpadEnter" && !_busy) await LinkAsync();
+    }
+
+    private async Task LinkAsync()
+    {
+        _error = null;
+        if (_challengeToken is null && (string.IsNullOrWhiteSpace(_username) || string.IsNullOrEmpty(_password)))
+        {
+            _error = "Enter your Phoenix username and password.";
+            return;
+        }
+        if (_challengeToken is not null && _code.Length != 6)
+        {
+            _error = "Enter the 6-digit verification code.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = _challengeToken is null
+                ? await PhoenixIdentity.LoginAsync(_username.Trim(), _password)
+                : await PhoenixIdentity.VerifyTwoFactorAsync(_challengeToken, _code);
+
+            if (result.RequiresTwoFactor)
+            {
+                (_challengeToken, _challengeType, _code) = (result.ChallengeToken, result.TwoFactorType, string.Empty);
+                return;
+            }
+
+            if (!result.Success)
+            {
+                _error = result.Error ?? "Phoenix verification failed.";
+                // A wrong code can be retried; anything else starts over from the password
+                if (_challengeToken is not null &&
+                    _error.Contains("expired", StringComparison.OrdinalIgnoreCase) &&
+                    !_error.Contains("Invalid or expired code", StringComparison.OrdinalIgnoreCase))
+                    _challengeToken = null;
+                return;
+            }
+
+            await SetVisibleAsync(false);
+            await OnLinked.InvokeAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

@@ -1,96 +1,83 @@
-@using Trion.Core.Constants
 @inject GlobalLocalizer L
-@inject Trion.Core.Plugins.IPluginNavRegistry PluginNav
+@inject Trion.Core.Plugins.PluginNavRegistry PluginNav
+@inject Trion.Web.Services.UpdateStatusService UpdateStatus
+@inject IDialogService Dialogs
+@inject Trion.Web.Services.PluginLabels Labels
+@implements IDisposable
 
+@* Every page (the Dashboard included) comes from a module and is listed first;
+   Trion itself only manages modules and its settings. *@
 <nav class="trion-nav" aria-label="Main navigation">
-
-    <NavLink class="trion-nav-item" href="" Match="NavLinkMatch.All" title="@L["Nav_Dashboard"]">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Dashboard" />
-        </span>
-        <span class="trion-nav-label">@L["Nav_Dashboard"]</span>
-    </NavLink>
-
-    <NavLink class="trion-nav-item" href="server-control" Match="NavLinkMatch.Prefix" title="@L["Nav_ServerControl"]">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Dns" />
-        </span>
-        <span class="trion-nav-label">@L["Nav_ServerControl"]</span>
-    </NavLink>
-
-    <NavLink class="trion-nav-item" href="installer" Match="NavLinkMatch.Prefix" title="@L["Nav_Installer"]">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.InstallDesktop" />
-        </span>
-        <span class="trion-nav-label">@L["Nav_Installer"]</span>
-    </NavLink>
-
-    <NavLink class="trion-nav-item" href="ddns-settings" Match="NavLinkMatch.Prefix" title="@L["Nav_DdnsSettings"]">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Language" />
-        </span>
-        <span class="trion-nav-label">@L["Nav_DdnsSettings"]</span>
-    </NavLink>
-
-    <NavLink class="trion-nav-item" href="plugin-store" Match="NavLinkMatch.Prefix" title="Plugin Store">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Store" />
-        </span>
-        <span class="trion-nav-label">Plugin Store</span>
-    </NavLink>
-
-    <NavLink class="trion-nav-item" href="plugins" Match="NavLinkMatch.Prefix" title="Installed Plugins">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Extension" />
-        </span>
-        <span class="trion-nav-label">Plugins</span>
-    </NavLink>
 
     @if (PluginNav.Items.Count > 0)
     {
-        <div class="trion-nav-divider"></div>
-
+        <div class="trion-nav-section" aria-hidden="true">Pages</div>
         @foreach (var item in PluginNav.Items)
         {
-            <NavLink class="trion-nav-item" href="@item.Href" Match="NavLinkMatch.Prefix" title="@item.Label">
+            <NavLink class="trion-nav-item" href="@item.Href" Match="NavLinkMatch.Prefix" aria-label="@Labels.Of(item, item.Label)">
                 <span class="trion-nav-icon">
-                    <MudIcon Icon="@item.Icon" />
+                    <MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Resolve(item.Icon)" />
                 </span>
-                <span class="trion-nav-label">@item.Label</span>
+                <span class="trion-nav-label">@Labels.Of(item, item.Label)</span>
             </NavLink>
         }
+
     }
 
-    <div class="trion-nav-divider"></div>
+    @* Modules' buttons (PluginNavButton): open a component of the module in a dialog *@
+    @foreach (var button in PluginNav.NavButtons)
+    {
+        <button type="button" class="trion-nav-item" aria-label="@Labels.Of(button, button.Label)" @onclick="() => OpenAsync(button)">
+            <span class="trion-nav-icon">
+                <MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Resolve(button.Icon)" />
+            </span>
+            <span class="trion-nav-label">@Labels.Of(button, button.Label)</span>
+        </button>
+    }
 
-    <NavLink class="trion-nav-item" href="login" Match="NavLinkMatch.Prefix" title="@L["Nav_SignIn"]">
+    <div class="trion-nav-section" aria-hidden="true">Trion</div>
+
+    <NavLink class="trion-nav-item" href="modules" Match="NavLinkMatch.Prefix" aria-label="Modules">
         <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Login" />
+            <MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Modules" />
         </span>
-        <span class="trion-nav-label">@L["Nav_SignIn"]</span>
+        <span class="trion-nav-label">Modules</span>
     </NavLink>
 
-    <div class="trion-nav-divider"></div>
-
-    <a class="trion-nav-item" href="@ExternalLinks.Discord" target="_blank" rel="noopener noreferrer" title="@L["Nav_Discord"]">
+    <NavLink class="trion-nav-item" href="settings" Match="NavLinkMatch.Prefix"
+             aria-label="@SettingsLabel">
         <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Forum" />
+            <MudBadge Content="@UpdateStatus.UpdateCount" Visible="@(UpdateStatus.UpdateCount > 0)"
+                      Color="Color.Warning" Overlap="true" Dot="true">
+                <MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Settings" />
+            </MudBadge>
         </span>
-        <span class="trion-nav-label">@L["Nav_Discord"]</span>
-    </a>
-
-    <a class="trion-nav-item" href="@ExternalLinks.Support" target="_blank" rel="noopener noreferrer" title="@L["Nav_Support"]">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.HelpOutline" />
-        </span>
-        <span class="trion-nav-label">@L["Nav_Support"]</span>
-    </a>
-
-    <a class="trion-nav-item" href="@ExternalLinks.Donation" target="_blank" rel="noopener noreferrer" title="@L["Nav_Donate"]">
-        <span class="trion-nav-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Favorite" />
-        </span>
-        <span class="trion-nav-label">@L["Nav_Donate"]</span>
-    </a>
+        <span class="trion-nav-label">Settings</span>
+    </NavLink>
 
 </nav>
+
+@code {
+    protected override void OnInitialized()
+    {
+        UpdateStatus.Changed += OnUpdatesChanged;
+        PluginNav.Changed    += OnUpdatesChanged;   // modules installed or removed while running
+    }
+
+    private string SettingsLabel => UpdateStatus.UpdateCount > 0
+        ? $"Settings ({UpdateStatus.UpdateCount} update(s) available)"
+        : "Settings";
+
+    private void OnUpdatesChanged() => InvokeAsync(StateHasChanged);
+
+    private Task OpenAsync(Trion.Plugins.Sdk.PluginNavButton button) =>
+        Dialogs.ShowAsync<ModuleDialog>(Labels.Of(button, button.Label),
+            new DialogParameters<ModuleDialog> { { d => d.Component, button.Component } },
+            new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true });
+
+    public void Dispose()
+    {
+        UpdateStatus.Changed -= OnUpdatesChanged;
+        PluginNav.Changed    -= OnUpdatesChanged;
+    }
+}

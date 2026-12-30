@@ -1,0 +1,28 @@
+@* Top-panel buttons added by modules (PluginHeaderAction): a link to one of the module's
+   pages, or a component of the module rendered in place (its own menu or popup).
+   Follows modules being installed and removed while Trion runs. *@
+@inject Trion.Core.Plugins.PluginNavRegistry Registry
+@inject Trion.Web.Services.PluginLabels Labels
+@implements IDisposable
+
+@foreach (var a in Registry.HeaderActions)
+{
+    @if (a.Component is not null)
+    {
+        <DynamicComponent Type="a.Component" />
+    }
+    else
+    {
+        <a class="tg-icon-btn" href="@a.Href" aria-label="@Labels.Of(a, a.Label)" title="@Labels.Of(a, a.Label)">
+            <MudIcon Icon="@a.Icon" />
+        </a>
+    }
+}
+
+@code {
+    protected override void OnInitialized() => Registry.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Registry.Changed -= OnChanged;
+}

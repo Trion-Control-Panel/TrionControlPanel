@@ -1,0 +1,33 @@
+@* Second step of a Phoenix account sign-in: the 6-digit code from the
+   authenticator app ("totp") or from the email Phoenix just sent ("email"). *@
+
+<MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+    @(Type == "totp"
+        ? "Enter the 6-digit code from your authenticator app."
+        : "We emailed a 6-digit sign-in code to your Phoenix account address. It expires in 10 minutes.")
+</MudAlert>
+
+<MudTextField T="string"
+              Value="@Code"
+              ValueChanged="OnCodeChanged"
+              Label="Verification code"
+              Variant="Variant.Outlined"
+              Adornment="Adornment.Start"
+              AdornmentIcon="@Icons.Material.Filled.Pin"
+              MaxLength="6"
+              Immediate="true"
+              InputMode="InputMode.numeric"
+              Class="mb-3"
+              FullWidth="true" />
+
+@code {
+    [Parameter] public string? Type { get; set; }
+    [Parameter] public string  Code { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> CodeChanged { get; set; }
+
+    private Task OnCodeChanged(string value)
+    {
+        Code = new string((value ?? "").Where(char.IsDigit).Take(6).ToArray());
+        return CodeChanged.InvokeAsync(Code);
+    }
+}

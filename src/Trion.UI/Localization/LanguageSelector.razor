@@ -5,20 +5,23 @@
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
-<div class="lang-btn" @onclick="ToggleAsync">
-    <MudIcon Icon="@Icons.Material.Filled.Language"
-             Style="font-size:16px;color:var(--mud-palette-text-secondary);flex-shrink:0;" />
-    <span style="font-size:0.75rem;font-weight:600;letter-spacing:0.5px;">
-        @CurrentLang.ToUpper()
-    </span>
-    <MudIcon Icon="@Icons.Material.Filled.KeyboardArrowDown"
-             Class="lang-btn-chevron"
-             Style="font-size:15px;color:var(--mud-palette-text-secondary);margin-left:1px;" />
-</div>
-
-<MudMenu @ref="_menu" Dense="true"
+<MudMenu Dense="true"
          AnchorOrigin="Origin.BottomRight"
          TransformOrigin="Origin.TopRight">
+    <ActivatorContent>
+        <button type="button" class="lang-btn" aria-label="Language" aria-haspopup="menu"
+                @onclick="e => context.ToggleAsync(e)">
+            <MudIcon Icon="@Icons.Material.Filled.Language"
+                     Style="font-size:16px;color:var(--mud-palette-text-secondary);flex-shrink:0;" />
+            <span style="font-size:0.75rem;font-weight:600;letter-spacing:0.5px;">
+                @CurrentLang.ToUpper()
+            </span>
+            <MudIcon Icon="@Icons.Material.Filled.KeyboardArrowDown"
+                     Class="lang-btn-chevron"
+                     Style="font-size:15px;color:var(--mud-palette-text-secondary);margin-left:1px;" />
+        </button>
+    </ActivatorContent>
+    <ChildContent>
     @foreach (var lang in _available)
     {
         bool isActive = lang == CurrentLang;
@@ -36,15 +39,12 @@
             </div>
         </MudMenuItem>
     }
+    </ChildContent>
 </MudMenu>
 
 @code {
-    private MudMenu? _menu;
     private string[] _available = ["en", "de", "ro"];
     private string CurrentLang => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-
-    private Task ToggleAsync(MouseEventArgs args) =>
-        _menu?.ToggleMenuAsync(args) ?? Task.CompletedTask;
 
     private async Task ChangeLanguage(string lang)
     {

@@ -1,0 +1,270 @@
+/* ==========================================================================
+   Page layout: PageHeader (every page's title), RailPages (sub-pages with the
+   morph: Settings, Modules, module pages) and SettingsCard / CardStack, plus the Modules page
+   and Setup.
+   ========================================================================== */
+
+/* ==========================================================================
+   Page header (PageHeader.razor)
+   ========================================================================== */
+.tg-page-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    margin-bottom: var(--space-6);
+}
+
+.tg-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-xs);
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: var(--space-2);
+}
+
+.tg-title {
+    margin: 0;
+    font-size: var(--text-title);
+    font-weight: 700;
+    letter-spacing: -.02em;
+    line-height: 1.1;
+    color: var(--text-primary);
+}
+
+.tg-eyebrow::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    flex-shrink: 0;
+    background: var(--accent);
+    box-shadow: 0 0 6px var(--accent);
+    transform: rotate(45deg);
+}
+
+.tg-title-dot { color: var(--accent); }
+
+/* The rune line under a page title, as on the login tablet */
+.tg-page-rule { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin-top: calc(var(--space-2) * -1); }
+.tg-page-rule i {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border: 1px solid var(--accent);
+    transform: rotate(45deg);
+}
+.tg-page-rule span { flex: 1; height: 1px; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent), transparent 70%); }
+
+.tg-helper {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-base);
+    color: var(--text-secondary);
+}
+
+.tg-page-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+}
+
+/* -- Sub-pages (Settings, Modules; RailPages.razor): a slim rail whose open page is
+   part of its own glass ----------------------------------------------------------------
+   trionMorph (trion-shell.js) draws rail, neck and page as one outline in
+   .tg-morph-surface (.is-morph once it runs) and animates it; rail and page themselves
+   are transparent then. Without script both get a plain glass background. The rail's
+   top and bottom padding leaves room for the neck's joins at the first and last icon. */
+.tg-pages {
+    position: relative;
+    display: grid;
+    grid-template-columns: 196px minmax(0, 1fr);
+    grid-template-areas: "rail page";
+    column-gap: 20px;       /* the neck's length */
+    align-items: start;
+}
+.tg-morph-surface { display: none; position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+.tg-pages.is-morph .tg-morph-surface { display: block; }
+.tg-morph-fill { position: absolute; top: 0; left: 0; background: var(--glass-solid); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .tg-morph-fill {
+        background: var(--glass-panel);
+        -webkit-backdrop-filter: var(--glass-frost);
+                backdrop-filter: var(--glass-frost);
+    }
+}
+.tg-morph-svg   { position: absolute; top: 0; left: 0; overflow: visible; }
+.tg-morph-shade { fill: var(--glass-shade); }
+.tg-morph-rim   { fill: none; stroke: var(--glass-rim); stroke-width: 1; }
+
+.tg-pages-rail {
+    grid-area: rail;
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 26px 10px 34px;
+    min-width: 0;
+}
+.tg-pages-sep { height: 1px; margin: 6px 12px; background: var(--border); }
+.tg-pages-section {
+    padding: 0 14px 2px;
+    font-size: var(--text-xs);
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.tg-pages-item + .tg-pages-section { margin-top: 12px; }
+.tg-pages-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    padding: 0 14px;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    border-radius: var(--radius);
+    color: var(--text-secondary);
+    text-decoration: none;
+    transition: color var(--duration-fast) var(--ease-out);
+}
+.tg-pages-item .mud-icon-root { font-size: 20px; color: inherit; transition: color var(--duration-fast) var(--ease-out); }
+.tg-pages-item:hover { color: var(--text-primary); }
+.tg-pages-item.is-active { color: var(--text-primary); }
+.tg-pages-item.is-active .mud-icon-root { color: var(--accent); }
+.tg-pages-item .mud-icon-root { flex: none; }
+.tg-pages-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tg-pages-item::after {
+    transform: scale(.94, .7);
+    transition: opacity var(--duration) var(--ease-out),
+                transform 420ms cubic-bezier(.34, 1.4, .64, 1);
+}
+.tg-pages-item:hover::after,
+.tg-pages-item:focus-visible::after,
+.tg-pages-item.is-active::after { opacity: 1; transform: none; }
+.tg-pages-dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warning);
+}
+
+/* At least as tall as the rail: a short page next to a long rail ended above the rail's lower
+   items, and the outline's join to such an item hung below the page */
+.tg-pages-page { grid-area: page; align-self: stretch; position: relative; z-index: 1; min-width: 0; padding: var(--space-5) var(--space-6) var(--space-6); }
+.tg-pages-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+.tg-pages-head .tg-pages-title { flex: 1; margin: 0; }
+
+/* Without script: plain glass, no motion */
+.tg-pages:not(.is-morph) .tg-pages-rail,
+.tg-pages:not(.is-morph) .tg-pages-page { background: var(--glass-solid); border: 1px solid var(--glass-rim); }
+.tg-pages:not(.is-morph) .tg-pages-rail { border-radius: var(--panel-radius); }
+.tg-pages:not(.is-morph) .tg-pages-page { border-radius: var(--panel-radius); }
+
+/* The page's content waits for its shape, then comes in one part after another
+   (--tg-i, set by trionMorph). Before the script starts it stays hidden briefly, and
+   shows anyway if the script never does. */
+@media (min-width: 761px) {
+    .tg-pages:not(.is-morph) .tg-pages-inner { animation: tg-set-fallback 0s 2.5s both; }
+    .tg-pages.is-morph .tg-pages-inner > :not(.tg-set-stack),
+    .tg-pages.is-morph .tg-pages-inner > .tg-set-stack > * {
+        opacity: 0;
+        transform: translateY(10px);
+        transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+    .tg-pages.is-morph .tg-pages-inner.is-revealed > :not(.tg-set-stack),
+    .tg-pages.is-morph .tg-pages-inner.is-revealed > .tg-set-stack > * {
+        opacity: 1;
+        transform: none;
+        transition: opacity 260ms var(--ease-out), transform 340ms var(--ease-out);
+        transition-delay: calc(var(--tg-i, 0) * 45ms);
+    }
+}
+@keyframes tg-set-fallback { from { visibility: hidden; } to { visibility: visible; } }
+
+.tg-pages-picker { grid-area: picker; display: none; }
+.tg-pages-title { margin: 0 0 var(--space-4); font-size: 1.25rem; font-weight: 700; }
+.tg-pages-crumb { display: block; font-size: var(--text-xs); font-weight: 600; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--text-secondary); }
+
+/* Settings groups: one solid card each (SettingsCard), stacked with room between */
+.tg-set-stack { display: flex; flex-direction: column; gap: var(--space-5); }   /* room for the corner brackets */
+.tg-update-card { margin-bottom: var(--space-5); }
+.tg-set-stack .tg-update-card { margin-bottom: 0; }
+/* No message to show (no update, no error): no body */
+.tg-update-card .tg-set-card-body:not(:has(*)) { display: none; }
+.tg-set-card {
+    padding: var(--space-4) var(--space-5);
+    border-radius: var(--radius);
+    /* a faint portal light from above, like the login tablet */
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+}
+.tg-set-card-head { display: flex; align-items: center; gap: var(--space-3); }
+.tg-set-card-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+.tg-set-card-icon .mud-icon-root { font-size: 20px; }
+.tg-set-card-titles { flex: 1; min-width: 0; }
+.tg-set-card-title { margin: 0; font-size: 1.02rem; font-weight: 600; }
+.tg-set-card-helper { margin: 2px 0 0; font-size: var(--text-sm); color: var(--text-secondary); }
+.tg-set-card-actions { flex: none; display: flex; align-items: center; gap: var(--space-2); }
+.tg-set-card-actions .mud-switch { margin: 0; }
+.tg-set-card-body { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+/* One choice per line (MudBlazor's own rule is specific: match it from inside the card) */
+.tg-set-card-body .mud-input-control > .mud-input-control-input-container > div.mud-radio-group {
+    flex-direction: column;
+    align-items: flex-start;
+}
+.tg-set-save { display: flex; justify-content: flex-end; }
+@media (max-width: 760px) {
+    .tg-set-card { padding: var(--space-4); }
+    .tg-set-card-head { flex-wrap: wrap; }
+}
+@media (max-width: 760px) {
+    .tg-pages { grid-template-columns: minmax(0, 1fr); grid-template-areas: "picker" "page"; row-gap: var(--space-3); }
+    .tg-pages-rail,
+    .tg-pages.is-morph .tg-morph-surface { display: none; }
+    .tg-pages-picker { display: block; }
+    .tg-pages-page,
+    .tg-pages:not(.is-morph) .tg-pages-page { padding: 0; background: none; border: 0; }
+}
+
+.tg-storage-table { max-width: 520px; }
+/* Modules (Installed and Browse): every card the same size, the tallest one's; buttons at the bottom */
+.tg-module-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+    grid-auto-rows: 1fr;
+    gap: var(--space-4);
+}
+.tg-module-card { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.tg-module-card .mud-card-content { flex: 1; }
+.tg-module-card .mud-card-actions { flex-wrap: wrap; gap: var(--space-1); }
+.tg-module-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+/* A secret shown once (setup: the MySQL root password) */
+.tg-secret-box { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px dashed var(--warning); border-radius: 8px; }
+.tg-secret-box code { font-family: var(--font-mono, monospace); font-size: 1rem; letter-spacing: .04em; word-break: break-all; color: var(--text-primary); user-select: all; }
+.tg-storage-table td:first-child { width: 120px; color: var(--text-secondary); }
+
+/* A link target (e.g. a news post's #news-12) clears the sticky header when scrolled to */
+:target { scroll-margin-top: 96px; }

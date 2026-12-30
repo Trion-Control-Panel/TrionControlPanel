@@ -1,0 +1,337 @@
+@* Modules → Installed tab: what is installed, its updates and removal. *@
+@using Trion.Core.Plugins
+@using Trion.Web.Services
+@implements IDisposable
+@inject Trion.Core.Plugins.PluginLoader         PluginLoader
+@inject Trion.Core.Plugins.PluginApprovalStore  ApprovalStore
+@inject PluginInstaller                         Installer
+@inject ModuleAutoUpdateWorker                  ModuleUpdater
+@inject UpdateStatusService                     Status
+@inject ISnackbar                               Snackbar
+@inject ModuleRuntime                           Runtime
+@inject Trion.Web.Services.PluginLabels Labels
+
+<p class="tg-helper mb-4">Installs, updates and removals take effect right away.</p>
+
+<TrionWebUpdateCard WithModules="true" />
+
+<RestartPendingAlert Count="_pendingChanges" />
+
+@if (Updatable.Count > 1)
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">
+        <MudStack Row="true" Spacing="3" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap">
+            <MudText Typo="Typo.body2">
+                @($"{Updatable.Count} modules have an update. Update them one by one on their cards, or all at once.")
+            </MudText>
+            <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.Upgrade"
+                       Disabled="@(_busySlug is not null)"
+                       OnClick="UpdateAllAsync">
+                @(_updatingAll ? "Updating..." : "Update all")
+            </MudButton>
+        </MudStack>
+    </MudAlert>
+}
+
+@if (_manifests.Count == 0 && _newModules.Count == 0)
+{
+    <EmptyState Icon="@Icons.Material.Filled.Extension" Text="Nothing installed yet. Pick the pages you want from the module store.">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OnBrowse"
+                   StartIcon="@Icons.Material.Outlined.Storefront">Browse modules</MudButton>
+    </EmptyState>
+}
+else
+{
+    <div class="tg-module-grid">
+        @* Installed but not loaded while running (see ModuleRuntime): loads after a restart *@
+        @foreach (var n in _newModules)
+        {
+                <MudCard Outlined="true" Class="tg-module-card">
+                    <MudCardHeader>
+                        <CardHeaderAvatar>
+                            <MudIcon Icon="@Icons.Material.Filled.Extension" Color="Color.Info" />
+                        </CardHeaderAvatar>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6">@DisplayName(n.Slug)</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">v@(n.Version)</MudText>
+                        </CardHeaderContent>
+                        <CardHeaderActions>
+                            <MudChip T="string" Color="Color.Info" Size="Size.Small">Restart to load</MudChip>
+                        </CardHeaderActions>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        <MudText Typo="Typo.body2">Installed. It appears in the side panel after Trion Control Panel restarts.</MudText>
+                    </MudCardContent>
+                    <MudCardActions>
+                        @if (CoreModules.Contains(n.Slug))
+                        {
+                            <StatusBadge State="StatusState.Neutral" Text="Part of Trion" />
+                        }
+                        else
+                        {
+                            <MudButton Color="Color.Error" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.Delete"
+                                       Disabled="@(_busySlug is not null)"
+                                       OnClick="() => Remove(n.Slug)">
+                                Remove
+                            </MudButton>
+                        }
+                    </MudCardActions>
+                </MudCard>
+        }
+
+        @foreach (var m in _manifests)
+        {
+                <MudCard Outlined="true" Class="tg-module-card">
+                    <MudCardHeader>
+                        <CardHeaderAvatar>
+                            <MudIcon Icon="@Icons.Material.Filled.Extension"
+                                     Color="@IconColor(m)" />
+                        </CardHeaderAvatar>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6">@Labels.Of(m.Assembly, m.Name)</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                v@(m.Version) &bull; @m.Author
+                            </MudText>
+                        </CardHeaderContent>
+                        <CardHeaderActions>
+                            <MudChip T="string" Color="@ChipColor(m)" Size="Size.Small">
+                                @StatusLabel(m)
+                            </MudChip>
+                        </CardHeaderActions>
+                    </MudCardHeader>
+
+                    <MudCardContent>
+                        @if (m.LoadError is not null)
+                        {
+                            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-2">
+                                @m.LoadError
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <MudText Typo="Typo.body2" Class="mb-2 tg-module-desc" title="@Labels.Of(m.Assembly, m.Description)">@Labels.Of(m.Assembly, m.Description)</MudText>
+                        }
+
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            <strong>SHA-256:</strong>
+                            <code title="@m.Hash">@(m.Hash.Length > 16 ? m.Hash[..16] + "..." : m.Hash)</code>
+                        </MudText>
+                        <br />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Style="word-break:break-all">
+                            @System.IO.Path.GetFileName(m.AssemblyPath)
+                        </MudText>
+                    </MudCardContent>
+
+                    <MudCardActions>
+                        @{
+                            var slug   = SlugOf(m);
+                            var update = slug is null ? null
+                                : Status.ModuleUpdates.FirstOrDefault(u => u.Slug.Equals(slug, StringComparison.OrdinalIgnoreCase));
+                            var state  = slug is not null && _statuses.TryGetValue(slug, out var st) ? st.State : (ModuleInstallState?)null;
+                        }
+                        @if (state == ModuleInstallState.PendingRemoval)
+                        {
+                            <MudChip T="string" Size="Size.Small">Removed – restart pending</MudChip>
+                        }
+                        else if (slug is not null)
+                        {
+                            @if (update is { Compatible: true })
+                            {
+                                <MudButton Color="Color.Warning" Variant="Variant.Filled" Size="Size.Small"
+                                           StartIcon="@Icons.Material.Filled.Upgrade"
+                                           Disabled="@(_busySlug is not null)"
+                                           OnClick="() => UpdateAsync(slug)">
+                                    @(_busySlug == slug ? "Updating..." : $"Update to v{update.NewVersion}")
+                                </MudButton>
+                            }
+                            @if (CoreModules.Contains(slug))
+                            {
+                                <StatusBadge State="StatusState.Neutral" Text="Part of Trion" />
+                            }
+                            else
+                            {
+                                <MudButton Color="Color.Error" Size="Size.Small"
+                                           StartIcon="@Icons.Material.Filled.Delete"
+                                           Disabled="@(_busySlug is not null)"
+                                           OnClick="() => Remove(slug)">
+                                    Remove
+                                </MudButton>
+                            }
+                        }
+                        @if (m.IsSigned)
+                        {
+                            @* Store modules load by their signature; approval does not apply *@
+                        }
+                        else if (!m.IsApproved)
+                        {
+                            <MudButton Color="Color.Success"
+                                       StartIcon="@Icons.Material.Filled.CheckCircle"
+                                       Size="Size.Small"
+                                       OnClick="() => Approve(m)">
+                                Approve
+                            </MudButton>
+                        }
+                        else
+                        {
+                            <MudButton Color="Color.Error"
+                                       StartIcon="@Icons.Material.Filled.RemoveCircle"
+                                       Size="Size.Small"
+                                       OnClick="() => Revoke(m)">
+                                Revoke
+                            </MudButton>
+                        }
+                    </MudCardActions>
+                </MudCard>
+        }
+    </div>
+}
+
+<MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-8 d-block">
+    Plugins folder: <code style="overflow-wrap:anywhere;">@Trion.Core.Setup.TrionPaths.Data("plugins")</code>
+</MudText>
+
+@code {
+    /// <summary>Switches the Modules page to the Browse tab.</summary>
+    [Parameter] public EventCallback OnBrowse { get; set; }
+
+    private List<Trion.Core.Plugins.PluginManifest>    _manifests = [];
+    private IReadOnlyDictionary<string, ModuleStatus>  _statuses  = new Dictionary<string, ModuleStatus>();
+    private int                                        _pendingChanges;
+    private IReadOnlyList<InstalledModule>             _newModules = [];
+    private string?                                    _busySlug;
+    private bool                                       _updatingAll;
+
+    /// <summary>The installed modules the store has a newer version of that this Trion can run.</summary>
+    private List<ModuleUpdateInfo> Updatable => [.. Status.ModuleUpdates.Where(u => u.Compatible
+        && _statuses.TryGetValue(u.Slug, out var st) && st.State != ModuleInstallState.PendingRemoval)];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _manifests = [.. PluginLoader.Manifests];
+        Status.Changed       += OnStatusChanged;
+        PluginLoader.Changed += OnModulesChanged;
+        RefreshInstallState();
+        // Look for module updates when the page opens (not more often than every few minutes), so the buttons show up
+        if (Status.ModulesCheckedAt is not { } at || DateTimeOffset.Now - at > TimeSpan.FromMinutes(5))
+            await ModuleUpdater.CheckOnlyAsync();
+    }
+
+    /// <summary>Store slug of a loaded module (from its install receipt), or null for a hand-copied DLL.</summary>
+    private string? SlugOf(Trion.Core.Plugins.PluginManifest m) =>
+        Installer.SlugOfFile(m.AssemblyPath) is { } slug && _statuses.ContainsKey(slug) ? slug : null;
+
+    private void RefreshInstallState()
+    {
+        _statuses       = Installer.GetStatuses();
+        _pendingChanges = Installer.PendingChangeCount();
+        _newModules     = Installer.AwaitingRestart();
+    }
+
+    private async Task UpdateAsync(string slug)
+    {
+        _busySlug = slug;
+        StateHasChanged();
+        var error = await ModuleUpdater.UpdateModuleAsync(slug);
+        _busySlug = null;
+        RefreshInstallState();
+        if (error is null) Snackbar.Add("Module updated.", Severity.Success);
+        else               Snackbar.Add($"Update failed: {error}", Severity.Error);
+    }
+
+    private async Task UpdateAllAsync()
+    {
+        _updatingAll = true;
+        int done = 0;
+        var failed = new List<string>();
+        foreach (var update in Updatable)
+        {
+            _busySlug = update.Slug;
+            StateHasChanged();
+            if (await ModuleUpdater.UpdateModuleAsync(update.Slug) is { } error) failed.Add($"{update.Name}: {error}");
+            else done++;
+        }
+        _busySlug    = null;
+        _updatingAll = false;
+        RefreshInstallState();
+        if (failed.Count == 0) Snackbar.Add(done == 1 ? "1 module updated." : $"{done} modules updated.", Severity.Success);
+        else                   Snackbar.Add($"{done} updated, {failed.Count} failed. {string.Join("; ", failed)}", Severity.Error);
+    }
+
+    private void Remove(string slug)
+    {
+        try
+        {
+            Installer.Uninstall(slug);
+            Snackbar.Add(Installer.GetStatuses().ContainsKey(slug)
+                ? "Module removed. Restart Trion Control Panel to fully unload it."
+                : "Module removed.", Severity.Info);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Could not remove the module: {ex.Message}", Severity.Error);
+        }
+        RefreshInstallState();
+    }
+
+    private void OnStatusChanged() => InvokeAsync(StateHasChanged);
+
+    // Installed, updated or removed anywhere (Browse, the auto-updater)
+    private void OnModulesChanged() => InvokeAsync(() =>
+    {
+        _manifests = [.. PluginLoader.Manifests];
+        RefreshInstallState();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Status.Changed       -= OnStatusChanged;
+        PluginLoader.Changed -= OnModulesChanged;
+    }
+
+    // Approval decides whether the DLL may load, so it is loaded again right away
+    private void Approve(Trion.Core.Plugins.PluginManifest m)
+    {
+        ApprovalStore.Approve(m.Hash);
+        Runtime.Reload(m.AssemblyPath);
+        RefreshApproval();
+    }
+
+    private void Revoke(Trion.Core.Plugins.PluginManifest m)
+    {
+        ApprovalStore.Revoke(m.Hash);
+        Runtime.Reload(m.AssemblyPath);
+        RefreshApproval();
+    }
+
+    private void RefreshApproval()
+    {
+        // Rebuild manifest list with updated approval state from DB
+        _manifests = [.. PluginLoader.Manifests.Select(m => m with
+        {
+            IsApproved = ApprovalStore.IsApproved(m.Hash)
+        })];
+    }
+
+    /// <summary>"event-log" → "Event Log", until the module is loaded and has its own name.</summary>
+    private static string DisplayName(string slug) =>
+        string.Join(' ', slug.Split('-', '_', StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+
+    private static Color IconColor(Trion.Core.Plugins.PluginManifest m) =>
+        m.LoadError is not null       ? Color.Error :
+        m.IsApproved || m.IsSigned    ? Color.Primary :
+                                  Color.Warning;
+
+    private static Color ChipColor(Trion.Core.Plugins.PluginManifest m) =>
+        m.LoadError is not null       ? Color.Error :
+        m.IsApproved || m.IsSigned    ? Color.Success :
+                                  Color.Warning;
+
+    private static string StatusLabel(Trion.Core.Plugins.PluginManifest m) =>
+        m.LoadError is not null       ? "Error" :
+        m.IsApproved || m.IsSigned    ? "Loaded" :
+                                  "Not Approved";
+}

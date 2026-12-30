@@ -2,65 +2,75 @@
 @inject IJSRuntime JS
 
 <MudMenu Dense="true"
-         Icon="@Icons.Material.Filled.Palette"
-         IconColor="Color.Default"
-         Size="Size.Small"
          AnchorOrigin="Origin.BottomRight"
-         TransformOrigin="Origin.TopRight">
+         TransformOrigin="Origin.TopRight"
+         OpenChanged="OnOpenChanged">
+
+    <ActivatorContent>
+        <button type="button" class="tg-icon-btn" aria-label="Theme" title="Theme" aria-haspopup="true"
+                @onclick="e => context.ToggleAsync(e)">
+            <MudIcon Icon="@Icons.Material.Outlined.Palette" />
+        </button>
+    </ActivatorContent>
 
     <ChildContent>
-        <div style="width:218px;padding:10px 14px 14px;">
+        <div style="width:236px;padding:var(--space-3) var(--space-4) var(--space-4);">
+            <div class="tsp-eyebrow">Theme</div>
 
-            <!-- THEME header -->
-            <div style="font-size:0.65rem;letter-spacing:1.2px;
-                        color:var(--mud-palette-text-secondary);
-                        font-weight:600;margin-bottom:10px;">THEME</div>
-
-            <!-- Mode row: Light / Dark -->
-            <div style="display:flex;gap:4px;margin-bottom:14px;">
-                <button class="@(_isDark ? "tsp-mode-btn" : "tsp-mode-btn tsp-mode-btn--active")"
-                        @onclick="() => SetVariantAsync(false)">
-                    <MudIcon Icon="@Icons.Material.Filled.LightMode" Style="font-size:14px;vertical-align:middle;" />
+            <div class="tsp-mode-group tg-pill-group" role="group" aria-label="Light or dark">
+                <button type="button" class="@(_isDark ? "tsp-mode-btn" : "tsp-mode-btn tsp-mode-btn--active")"
+                        aria-pressed="@(_isDark ? "false" : "true")" @onclick="() => SetVariantAsync(false)">
+                    <MudIcon Icon="@Icons.Material.Outlined.LightMode" Style="font-size:16px;" />
                     Light
                 </button>
-                <button class="@(_isDark ? "tsp-mode-btn tsp-mode-btn--active" : "tsp-mode-btn")"
-                        @onclick="() => SetVariantAsync(true)">
-                    <MudIcon Icon="@Icons.Material.Filled.DarkMode" Style="font-size:14px;vertical-align:middle;" />
+                <button type="button" class="@(_isDark ? "tsp-mode-btn tsp-mode-btn--active" : "tsp-mode-btn")"
+                        aria-pressed="@(_isDark ? "true" : "false")" @onclick="() => SetVariantAsync(true)">
+                    <MudIcon Icon="@Icons.Material.Outlined.DarkMode" Style="font-size:16px;" />
                     Dark
                 </button>
             </div>
 
-            <!-- Color swatches row -->
-            <div style="display:flex;justify-content:center;gap:10px;">
+            <div class="tsp-eyebrow">Accent</div>
+            <div class="tsp-swatches" role="group" aria-label="Accent color">
                 @foreach (var color in TrionThemes.All)
                 {
-                    bool active = color.Id == ThemeState.CurrentColorId;
-                    <button class="tsp-swatch-btn"
-                            style="border-color:@(active ? color.AccentHex : "transparent");"
-                            title="@color.DisplayName"
+                    var active = color.Id == ThemeState.CurrentColorId;
+                    <button type="button" class="tsp-swatch-btn" aria-pressed="@(active ? "true" : "false")"
+                            title="@color.DisplayName" aria-label="@color.DisplayName"
                             @onclick="() => SetColorAsync(color.Id)">
-                        <div style="width:20px;height:20px;border-radius:50%;
-                                    background:@color.AccentHex;flex-shrink:0;"></div>
+                        @* The swatch shows the theme's own color: data, not styling *@
+                        <span class="tsp-swatch" style="background:@color.AccentHex;"></span>
                     </button>
                 }
             </div>
-
         </div>
     </ChildContent>
 </MudMenu>
 
 @code {
-    private bool _isDark => ThemeState.IsDark;
+    private bool _isDark = true;
+
+    protected override void OnInitialized() => _isDark = ThemeState.IsDark;
+
+    /// <summary>Reads the variant from the page itself, so it is right even when storage is blocked.</summary>
+    private async Task OnOpenChanged(bool open)
+    {
+        if (!open) return;
+        try { _isDark = await JS.InvokeAsync<bool>("trionShell.isDark"); }
+        catch (JSException) { _isDark = ThemeState.IsDark; }
+    }
 
     private async Task SetColorAsync(string colorId)
     {
         ThemeState.SetColor(colorId);
-        await JS.InvokeVoidAsync("localStorage.setItem", "trion_theme_color", colorId);
+        await JS.InvokeVoidAsync("trionStore.set", "trion_theme_color", colorId);
     }
 
     private async Task SetVariantAsync(bool isDark)
     {
+        _isDark = isDark;
         ThemeState.SetVariant(isDark);
-        await JS.InvokeVoidAsync("localStorage.setItem", "trion_theme_dark", isDark.ToString());
+        await JS.InvokeVoidAsync("trionShell.setTheme", isDark);
+        await JS.InvokeVoidAsync("trionStore.set", "trion_theme_dark", isDark.ToString());
     }
 }

@@ -1,0 +1,574 @@
+/* ==========================================================================
+   Login and setup (BlankLayout): the portal backdrop, the stone tablet and
+   the portal intro.
+   ========================================================================== */
+
+/* ==========================================================================
+   Login & setup (BlankLayout)
+   ========================================================================== */
+.login-bg {
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--space-4);
+    background: var(--bg-primary);
+    position: relative;
+    overflow: hidden;
+}
+
+.login-glow {
+    position: absolute;
+    width: 640px;
+    height: 640px;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--accent-soft) 0%, transparent 70%);
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.login-card {
+    width: 100%;
+    max-width: 420px;
+    flex-direction: column;
+    position: relative;
+    z-index: var(--z-content);
+    border-radius: var(--radius-lg) !important;
+}
+
+/* -- Login backdrop (Shared/LoginBackdrop.razor): a stone arch with a vortex of light in it (the
+   login card stands in its opening), under a night sky with mountain ranges fading into haze.
+   Depth comes from shading and light, not from outlines: the arch is lit by the vortex, the
+   light pools on the dais, embers leave the opening. SVG shapes take their colours
+   from these tokens, so all five accents and both variants follow. ------------------------- */
+.lb-scene {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    --lb-sky-top:  color-mix(in srgb, black 62%, var(--bg-secondary));
+    --lb-sky-low:  color-mix(in srgb, var(--accent) 14%, var(--bg-primary));
+    --lb-haze:     color-mix(in srgb, var(--accent) 16%, var(--bg-primary));
+    --lb-stone:    color-mix(in srgb, var(--accent) 12%, color-mix(in srgb, white 16%, var(--bg-secondary)));
+    --lb-stone-lo: color-mix(in srgb, black 45%, var(--bg-secondary));
+    --lb-ground:   color-mix(in srgb, black 66%, var(--bg-secondary));
+    --lb-void:     color-mix(in srgb, black 78%, var(--bg-secondary));
+    --lb-light:    color-mix(in srgb, var(--accent) 45%, white);
+    --lb-star:     color-mix(in srgb, var(--accent) 20%, white);
+    --lb-stars:    1;
+    --lb-shade:    .55;
+}
+:root[data-theme="light"] .lb-scene {
+    /* dusk rather than night: a pale sky, sand-coloured stone; the opening stays a deep,
+       glowing void so it reads as magic against the day */
+    --lb-sky-top:  #C9D6E4;
+    --lb-sky-low:  color-mix(in srgb, var(--accent) 16%, #FFF4E6);
+    --lb-haze:     color-mix(in srgb, var(--accent) 10%, #E7E2DC);
+    --lb-stone:    color-mix(in srgb, var(--accent) 6%, #A99C8E);
+    --lb-stone-lo: color-mix(in srgb, var(--accent) 6%, #5F564E);
+    --lb-ground:   #4D463F;
+    --lb-void:     color-mix(in srgb, var(--accent) 22%, #10131F);
+    --lb-stars:    0;
+    --lb-shade:    .3;
+}
+
+.lb-sky { position: absolute; inset: 0; background: linear-gradient(to bottom, var(--lb-sky-top), var(--lb-sky-low) 78%); }
+
+/* Slow coloured clouds high in the sky (soft gradients, no blur: blur is costly without a graphics card) */
+.lb-nether span {
+    position: absolute;
+    width: 70vmax;
+    height: 30vmax;
+    border-radius: 50%;
+    opacity: .16;
+    background: radial-gradient(closest-side, var(--accent), transparent);
+}
+.lb-nether span:nth-child(1) { top: -10%; left: -18%; animation: lb-cloud 38s var(--ease-in-out) infinite alternate; }
+.lb-nether span:nth-child(2) { top: 2%; right: -22%; background: radial-gradient(closest-side, var(--mud-palette-info), transparent);
+                               animation: lb-cloud 46s var(--ease-in-out) -12s infinite alternate-reverse; }
+.lb-nether span:nth-child(3) { top: 24%; left: 22%; opacity: .1; animation: lb-cloud 54s var(--ease-in-out) -20s infinite alternate; }
+
+.lb-stars span {
+    position: absolute;
+    left: var(--x);
+    top: var(--y);
+    width: var(--size);
+    height: var(--size);
+    border-radius: 50%;
+    background: var(--lb-star);
+    opacity: calc(var(--o) * var(--lb-stars));
+    animation: lb-twinkle var(--dur) var(--ease-in-out) var(--delay) infinite;
+}
+
+/* The drawn part is a 16:9 stage that covers the page (as a background image set to "cover"
+   would): several layers of the same size, so what is textured is drawn once and what moves is
+   only moved. --u is one unit of the 1600x900 drawing. */
+.lb-scene { container-type: size; }
+.lb-stage {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100cqw, 100cqh * 16 / 9);
+    height: max(100cqh, 100cqw * 9 / 16);
+    translate: -50% -50%;
+    --u: calc(max(100cqw, 100cqh * 16 / 9) / 1600);
+}
+.lb-layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* Textured layers are drawn once into the canvas after them (js/trion-shell.js, trionBakeBackdrop):
+   the live drawing shows until then, and stays if that fails */
+.lb-baked:not([data-done]) { display: none; }
+.lb-scene svg[data-bake="done"] { display: none; }
+.lb-defs { position: absolute; }
+
+/* Mountains: the farther, the more they take the sky's colour */
+.lb-stop-far   { stop-color: color-mix(in srgb, var(--lb-haze) 74%, var(--lb-ground)); }
+.lb-stop-midr  { stop-color: color-mix(in srgb, var(--lb-haze) 42%, var(--lb-ground)); }
+.lb-stop-nearr { stop-color: color-mix(in srgb, var(--lb-haze) 14%, var(--lb-ground)); }
+.lb-stop-haze  { stop-color: var(--lb-haze); }
+.lb-range-far  { fill: url(#lb-fog-far); }
+.lb-range-mid  { fill: url(#lb-fog-mid); }
+.lb-range-near { fill: url(#lb-fog-near); }
+/* thin cloud in the accent colour, from noise */
+.lb-flood      { flood-color: var(--accent); }
+.lb-clouds     { opacity: .2; }
+.lb-floor      { fill: url(#lb-floor-shade); }
+.lb-halo       { fill: url(#lb-halo-glow); opacity: .55; }
+
+/* The opening */
+.lb-void      { fill: var(--lb-void); }
+.lb-stop-core { stop-color: white; stop-opacity: .95; }
+.lb-stop-near { stop-color: var(--lb-light); stop-opacity: .8; }
+.lb-stop-mid  { stop-color: var(--accent); stop-opacity: .4; }
+.lb-stop-edge { stop-color: var(--accent); stop-opacity: 0; }
+.lb-vortex { position: absolute; inset: 0; clip-path: url(#lb-gate); }
+.lb-vortex-glow {
+    position: absolute;
+    left: calc(360 * var(--u));
+    top: calc(15 * var(--u));
+    width: calc(880 * var(--u));
+    height: calc(880 * var(--u));
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgb(255 255 255 / .95) 0%, color-mix(in srgb, var(--lb-light) 80%, transparent) 9%,
+                    color-mix(in srgb, var(--accent) 40%, transparent) 38%, transparent 100%);
+    animation: lb-throb 6s var(--ease-in-out) infinite;
+}
+/* will-change: each swirl is drawn once and the drawing turns; its filter does not run per frame */
+.lb-swirl {
+    position: absolute;
+    left: calc(240 * var(--u));
+    top: calc(-105 * var(--u));
+    width: calc(1120 * var(--u));
+    height: calc(1120 * var(--u));
+    will-change: transform;
+    animation: lb-spin 46s linear infinite;
+}
+.lb-swirl-back  { animation-duration: 30s; animation-direction: reverse; }
+.lb-arm         { fill: none; stroke: var(--accent); stroke-linecap: round; }
+.lb-arm-alt     { stroke: var(--mud-palette-info); }
+.lb-arm-light   { stroke: var(--lb-light); }
+.lb-arm-thin    { fill: none; stroke: color-mix(in srgb, var(--accent) 35%, white); stroke-linecap: round; }
+.lb-mote {
+    position: absolute;
+    left: calc(var(--mx) * var(--u));
+    top: calc(var(--my) * var(--u));
+    width: calc(var(--ms) * var(--u));
+    height: calc(var(--ms) * var(--u));
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 30%, white);
+    opacity: 0;
+    animation: lb-pull var(--dur) ease-in var(--delay) infinite;
+}
+/* the opening darkens towards its edge, so the stone's inner rim stands out */
+.lb-depth { fill: none; stroke: black; stroke-width: 70; opacity: .5; }
+
+/* The arch */
+.lb-stop-stone    { stop-color: var(--lb-stone); }
+.lb-stop-stone-lo { stop-color: var(--lb-stone-lo); }
+.lb-stop-lit      { stop-color: var(--accent); stop-opacity: .5; }
+.lb-stop-unlit    { stop-color: var(--accent); stop-opacity: 0; }
+.lb-stop-shade    { stop-color: black; stop-opacity: var(--lb-shade); }
+.lb-stop-clear    { stop-color: black; stop-opacity: 0; }
+.lb-stone      { fill: url(#lb-stone-shade); }
+.lb-stone-lit  { fill: url(#lb-stone-light); }
+.lb-stone-side { fill: url(#lb-stone-side); }
+.lb-seam       { fill: none; stroke: black; stroke-width: 2.4; opacity: .5; }
+.lb-seam-light { fill: none; stroke: white; stroke-width: 1.2; opacity: .12; }
+/* the arch's inner face, turned towards the light */
+.lb-stop-reveal    { stop-color: color-mix(in srgb, var(--accent) 55%, var(--lb-stone)); }
+.lb-stop-reveal-lo { stop-color: color-mix(in srgb, var(--accent) 30%, var(--lb-stone-lo)); }
+.lb-reveal     { fill: url(#lb-reveal-shade); }
+.lb-rim-glow   { fill: none; stroke: var(--accent); stroke-width: 14; opacity: .7; }
+.lb-rim        { fill: none; stroke: var(--lb-light); stroke-width: 3; opacity: .55; }
+.lb-gem        { fill: var(--lb-light); filter: drop-shadow(0 0 8px var(--accent)); animation: lb-rune 4s var(--ease-in-out) infinite; }
+.lb-gem-seat   { fill: var(--lb-stone-lo); stroke: color-mix(in srgb, var(--accent) 40%, transparent); stroke-width: 1.2; }
+.lb-glyph {
+    fill: none;
+    stroke: var(--lb-light);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 4px var(--accent));
+    animation: lb-rune 3.5s var(--ease-in-out) var(--delay) infinite;
+}
+
+/* The dais and the light on it */
+.lb-dais       { fill: url(#lb-stone-shade); }
+.lb-dais-front { fill: var(--lb-stone-lo); }
+.lb-pool       { fill: url(#lb-pool-glow); animation: lb-throb 6s var(--ease-in-out) infinite; transform-box: fill-box; transform-origin: center; }
+.lb-front      { fill: url(#lb-front-shade); }
+
+/* Embers leave the opening, rise and fade */
+.lb-embers span {
+    position: absolute;
+    left: var(--x);
+    bottom: var(--y);
+    width: var(--size);
+    height: var(--size);
+    border-radius: 50%;
+    background: var(--lb-light);
+    box-shadow: 0 0 6px 1px color-mix(in srgb, var(--accent) 70%, transparent);
+    opacity: 0;
+    animation: lb-rise var(--dur) linear var(--delay) infinite;
+}
+
+.lb-mist {
+    position: absolute;
+    left: -40%;
+    right: -40%;
+    bottom: 0;
+    height: 26vh;
+    background: radial-gradient(ellipse 30% 60% at 30% 75%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 70%),
+                radial-gradient(ellipse 34% 55% at 70% 65%, color-mix(in srgb, var(--text-primary) 7%, transparent), transparent 70%);
+    animation: lb-drift 45s var(--ease-in-out) infinite alternate;
+}
+
+/* Darker towards the corners, so the eye stays on the opening */
+.lb-vignette {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse 75% 75% at 50% 48%, transparent 55%, rgb(0 0 0 / var(--lb-shade)) 100%);
+}
+
+@keyframes lb-rise {
+    0%   { opacity: 0; transform: translate(0, 0) scale(1); }
+    12%  { opacity: var(--o); }
+    100% { opacity: 0; transform: translate(var(--drift), -46vh) scale(.4); }
+}
+
+/* -- Login tablet (Pages/Login.razor): the login card as a carved stone tablet standing in
+   the portal, with metal corner brackets, a crest gem, an engraved title and a beveled
+   button. ------------------------------------------------------------------------------ */
+.login-bg {
+    --lt-stone:  color-mix(in srgb, black 45%, var(--bg-secondary));
+    --lt-edge:   color-mix(in srgb, var(--accent) 45%, transparent);
+    --lt-metal:  color-mix(in srgb, var(--accent) 70%, white);
+    --lt-font:   var(--font-sans);   /* the app's own font, as in the header brand */
+}
+:root[data-theme="light"] .login-bg {
+    --lt-stone: #FAFBFC;
+    --lt-metal: var(--accent);
+}
+
+.lt-tablet {
+    display: flex;
+    border-radius: 12px !important;
+    border: 1px solid var(--lt-edge);
+    background:
+        radial-gradient(120% 70% at 50% 0%, rgb(255 255 255 / .04), transparent 60%),
+        repeating-linear-gradient(115deg, color-mix(in srgb, white 2%, transparent) 0 1px, transparent 1px 6px),
+        var(--lt-stone);
+    box-shadow:
+        0 0 0 5px color-mix(in srgb, black 30%, var(--lt-stone)),
+        0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent),
+        0 0 70px color-mix(in srgb, var(--accent) 22%, transparent),
+        0 30px 60px rgb(0 0 0 / .5),
+        inset 0 1px 0 color-mix(in srgb, white 10%, transparent),
+        inset 0 0 50px rgb(0 0 0 / .45);
+    /* no backdrop blur: the tablet is opaque, and a backdrop filter makes the browser put the
+       whole moving scene behind it together again on every frame */
+}
+:root[data-theme="light"] .lt-tablet {
+    box-shadow:
+        0 0 0 5px color-mix(in srgb, var(--text-primary) 30%, var(--bg-card)),
+        0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent),
+        0 0 60px color-mix(in srgb, var(--accent) 25%, transparent),
+        0 24px 50px rgb(0 0 0 / .3),
+        inset 0 0 40px color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.lt-body { position: relative; width: 100%; padding: 46px 40px 34px; }
+
+.lt-corner {
+    position: absolute;
+    width: 38px;
+    height: 38px;
+    z-index: 1;
+    fill: none;
+    stroke: var(--lt-metal);
+    stroke-width: 2.5;
+    stroke-linejoin: round;
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 60%, transparent));
+}
+.lt-corner .lt-corner-inner { stroke-width: 1; opacity: .55; }
+.lt-corner .lt-corner-gem   { fill: var(--lt-metal); stroke: none; }
+.lt-tl { top: -11px; left: -11px; }
+.lt-tr { top: -11px; right: -11px; transform: rotate(90deg); }
+.lt-br { bottom: -11px; right: -11px; transform: rotate(180deg); }
+.lt-bl { bottom: -11px; left: -11px; transform: rotate(270deg); }
+
+.lt-crest {
+    position: absolute;
+    top: -23px;
+    left: 50%;
+    width: 132px;
+    height: 48px;
+    z-index: 1;
+    transform: translateX(-50%);
+}
+.lt-crest-line  { fill: none; stroke: var(--lt-metal); stroke-width: 1.5; opacity: .7; }
+.lt-crest-plate { fill: var(--lt-stone); stroke: var(--lt-metal); stroke-width: 2; }
+.lt-crest-gem   {
+    fill: color-mix(in srgb, var(--accent) 55%, white);
+    filter: drop-shadow(0 0 6px var(--accent));
+    animation: lb-rune 4s var(--ease-in-out) infinite;
+}
+
+.lt-brand { display: flex; align-items: center; justify-content: center; gap: var(--space-3); }
+.lt-title {
+    font-family: var(--lt-font);
+    font-size: 1.75rem;
+    font-weight: 800;
+    letter-spacing: .32em;
+    line-height: 1.05;
+    margin-right: -.32em;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 25%, white) 10%, var(--accent) 90%);
+    -webkit-background-clip: text;
+            background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 45%, transparent));
+}
+.lt-subtitle {
+    font-family: var(--lt-font);
+    font-size: .68rem;
+    letter-spacing: .42em;
+    color: var(--text-secondary);
+}
+
+.lt-divider { display: flex; align-items: center; gap: 10px; margin: var(--space-5) 0 var(--space-5); }
+.lt-divider span { flex: 1; height: 1px; background: linear-gradient(90deg, transparent, var(--lt-edge)); }
+.lt-divider span:last-child { background: linear-gradient(90deg, var(--lt-edge), transparent); }
+.lt-divider i {
+    width: 8px;
+    height: 8px;
+    transform: rotate(45deg);
+    background: var(--lt-metal);
+    box-shadow: 0 0 8px var(--accent);
+}
+
+/* Inset fields, cut into the stone */
+.lt-tablet .mud-input.mud-input-outlined {
+    border-radius: 8px;
+    background: color-mix(in srgb, black 32%, transparent);
+    box-shadow: inset 0 2px 6px rgb(0 0 0 / .45);
+}
+:root[data-theme="light"] .lt-tablet .mud-input.mud-input-outlined {
+    background: color-mix(in srgb, white 60%, transparent);
+    box-shadow: inset 0 2px 4px color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+.lt-tablet .mud-input-outlined-border {
+    border-radius: 8px !important;
+    border-color: color-mix(in srgb, var(--accent) 28%, transparent) !important;
+}
+.lt-tablet .mud-input.mud-input-outlined.mud-focused .mud-input-outlined-border {
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+/* The button: a beveled plate with an engraved label; the glow sits on a wrapper, since the
+   bevel (clip-path) would cut a shadow off */
+.lt-button-glow { filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 45%, transparent)); }
+.lt-tablet .lt-button.mud-button-root {
+    min-height: 48px;
+    border-radius: 0;
+    clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%, 14px 100%, 0 50%);
+    background: linear-gradient(180deg,
+                    color-mix(in srgb, var(--accent) 65%, white) 0%,
+                    var(--accent) 48%,
+                    color-mix(in srgb, var(--accent) 72%, black) 100%);
+    font-family: var(--lt-font);
+    font-weight: 700;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    text-shadow: 0 1px 0 color-mix(in srgb, white 30%, transparent);
+}
+.lt-tablet .lt-button.mud-button-root:hover { filter: brightness(1.12); }
+
+/* Short screens (800x600, a small laptop): a more compact tablet, so it stays inside the
+   portal's opening and the vortex still shows around it */
+@media (max-height: 720px) {
+    .lt-tablet { max-width: 360px; }
+    .lt-body   { padding: 30px 28px 20px; }
+    .lt-title  { font-size: 1.45rem; }
+    .lt-brand .trion-logo { width: 32px !important; height: 32px !important; }
+    .lt-divider { margin: var(--space-3) 0 var(--space-4); }
+    .lt-tablet .mud-input-control.mb-4 { margin-bottom: 12px !important; }
+    .lt-tablet .lt-button.mud-button-root { min-height: 42px; }
+    .lt-tablet .tg-helper { margin-top: 10px !important; font-size: var(--text-xs); }
+    .lt-crest  { top: -19px; width: 104px; height: 38px; }
+    .lt-corner { width: 30px; height: 30px; }
+}
+
+/* -- Plain login (Settings -> Appearance, .login-bg.login-plain): no scene; the same form as a
+   simple card on the theme's background, without the tablet's stone, brackets and crest. ---- */
+.login-plain .lt-corner,
+.login-plain .lt-crest { display: none; }
+.login-plain .lt-tablet,
+:root[data-theme="light"] .login-plain .lt-tablet {
+    border-color: var(--border-bright);
+    background: var(--bg-card);
+    box-shadow: 0 18px 48px rgb(0 0 0 / .28);
+}
+.login-plain .lt-body { padding-top: 38px; }
+.login-plain .lt-button-glow { filter: none; }
+.login-plain .lt-tablet .lt-button.mud-button-root {
+    border-radius: 8px;
+    clip-path: none;
+    background: var(--accent);
+    text-shadow: none;
+}
+.login-plain .lt-crest-gem { animation: none; }
+
+/* -- Portal intro (Pages/Login.razor): .login-bg.lp-closed waits behind "Step through the
+   portal"; .lp-opening ignites the runes bottom to top, surges the vortex and flashes, and
+   the tablet comes out of the flash (.lt-appear). ------------------------------------------ */
+.lp-enter {
+    position: relative;
+    z-index: var(--z-content);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 26px 40px;
+    border: 0;
+    border-radius: 50%;
+    /* a soft shadow in the vortex keeps the words readable without a box */
+    background: radial-gradient(closest-side, color-mix(in srgb, black 55%, transparent), transparent);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+    animation: lp-beckon 3.2s var(--ease-in-out) infinite;
+    transition: filter var(--duration-fast) var(--ease-out);
+}
+.lp-enter:hover         { filter: brightness(1.25); }
+.lp-enter:focus-visible { outline: none; }
+.lp-enter:focus-visible .lp-enter-text { text-decoration: underline; text-underline-offset: 8px; text-decoration-color: var(--accent); }
+.lp-enter-line { display: flex; align-items: center; gap: 18px; }
+.lp-enter-line i {
+    position: relative;
+    width: clamp(40px, 8vw, 90px);
+    height: 1px;
+    background: linear-gradient(90deg, transparent, var(--lt-metal));
+}
+.lp-enter-line i:last-child { background: linear-gradient(90deg, var(--lt-metal), transparent); }
+.lp-enter-line i::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: -4px;
+    width: 7px;
+    height: 7px;
+    background: var(--lt-metal);
+    box-shadow: 0 0 8px var(--accent);
+    transform: translateY(-50%) rotate(45deg);
+}
+.lp-enter-line i:last-child::after { right: auto; left: -4px; }
+.lp-enter-text {
+    font-family: var(--lt-font);
+    font-size: clamp(.95rem, .6rem + 1.2vw, 1.25rem);
+    font-weight: 800;
+    letter-spacing: .26em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 20%, white) 15%, var(--accent) 95%);
+    -webkit-background-clip: text;
+            background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 60%, transparent));
+}
+.lp-enter-hint {
+    display: block;
+    margin-top: 10px;
+    font-size: .64rem;
+    color: color-mix(in srgb, white 72%, var(--accent)) !important;
+    letter-spacing: .32em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    opacity: .85;
+}
+.lp-opening .lp-enter { animation: lp-vanish .5s var(--ease-out) forwards; cursor: default; }
+
+/* The portal at rest: a dim vortex, cold runes */
+/* Each piece is dimmed by itself: fading the vortex as one group would make the browser put it
+   together again as one picture on every frame (slow, and it shows seams) */
+.lb-swirl { transition: opacity 1.2s var(--ease-out); }
+.lp-closed .lb-swirl       { opacity: .3; }
+.lp-closed .lb-vortex-glow { animation: none; opacity: .22; }
+:root[data-theme="light"] .lp-closed .lb-swirl       { opacity: .7; }
+:root[data-theme="light"] .lp-closed .lb-vortex-glow { opacity: .5; }
+.lp-closed .lb-glyph  { animation: none; opacity: .18; }
+.lp-closed .lb-gem    { animation: none; opacity: .35; }
+
+/* Opening */
+.lp-opening .lb-vortex-glow { animation: lp-bloom 1.5s var(--ease-out) forwards; }
+.lp-opening .lb-glyph       { opacity: .18; animation: lp-ignite .45s var(--ease-out) var(--ignite) forwards; }
+.lp-opening .lb-gem         { opacity: .35; animation: lp-ignite .5s var(--ease-out) .7s forwards; }
+
+.lp-flash {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(circle at 50% 50%,
+                    color-mix(in srgb, var(--accent) 30%, white) 0%,
+                    color-mix(in srgb, var(--accent) 55%, transparent) 22%,
+                    transparent 60%);
+    mix-blend-mode: screen;
+}
+.lp-opening .lp-flash { animation: lp-flash 1.5s var(--ease-out) forwards; }
+
+.lt-appear { animation: lt-appear .8s var(--ease-out) both; }
+
+@keyframes lp-beckon {
+    50% { transform: translateY(-4px); filter: brightness(1.2); }
+}
+@keyframes lp-vanish { to { opacity: 0; transform: scale(1.15); filter: blur(6px) brightness(1.6); } }
+@keyframes lp-bloom {
+    0%   { transform: scale(.6); }
+    65%  { transform: scale(1.35); opacity: 1; }
+    100% { transform: scale(1); }
+}
+@keyframes lp-ignite {
+    0%   { opacity: .18; }
+    60%  { opacity: 1; filter: drop-shadow(0 0 12px var(--accent)) brightness(1.8); }
+    100% { opacity: 1; }
+}
+@keyframes lp-flash {
+    0%, 50% { opacity: 0; }
+    80%     { opacity: .9; }
+    100%    { opacity: 0; }
+}
+@keyframes lt-appear {
+    0%   { opacity: 0; transform: scale(.6); filter: blur(10px) brightness(2.2); }
+    60%  { opacity: 1; filter: blur(0) brightness(1.3); }
+    100% { opacity: 1; transform: none; filter: none; }
+}
+
+/* Login / setup card floats over the page: glass, and it does not react to hover */
+.login-card.tg-glass,
+.login-card.tg-glass:hover { background: var(--glass-solid); overflow: visible; }
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .login-card.tg-glass,
+    .login-card.tg-glass:hover { background: var(--glass-panel); }
+}

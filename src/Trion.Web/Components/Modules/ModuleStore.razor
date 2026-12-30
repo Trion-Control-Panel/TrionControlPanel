@@ -1,0 +1,352 @@
+@* Modules → Browse tab: the module store. *@
+@using Trion.Core.Plugins
+@using Trion.Web.Components.Layout
+@inject Trion.Core.Auth.PhoenixIdentityService      PhoenixIdentity
+@implements IDisposable
+@inject Trion.Web.Services.PluginStoreService        StoreService
+@inject Trion.Core.Plugins.PluginInstaller           Installer
+@inject Trion.Web.Services.ModuleAutoUpdateWorker    AutoUpdater
+@inject Trion.Web.Services.UpdateStatusService       UpdateStatus
+@inject Trion.Core.Plugins.PluginNavRegistry         PluginNav
+@inject IDialogService                               Dialogs
+@inject Trion.Web.Services.PluginLabels Labels
+
+<div class="tg-tab-toolbar">
+    <p class="tg-helper">Every page in Trion is a module. Install what you need; updates follow your update settings.</p>
+    <MudButton Variant="Variant.Outlined"
+               StartIcon="@Icons.Material.Outlined.Update"
+               Disabled="@(_checking || _installing is not null)"
+               OnClick="CheckForUpdates">
+        @(_checking ? "Checking..." : "Check for updates")
+    </MudButton>
+</div>
+
+@if (_accountTier is not ("free" or "guest"))
+{
+    <MudChip T="string" Color="Color.Primary" Size="Size.Small" Class="mb-4">
+        @TierDisplayName(_accountTier) tier
+    </MudChip>
+}
+
+@if (!_loading && !_linked && !(_plugins.Count == 0 && _error is null && _accountTier == "guest"))
+{
+    @* A local-account install, or one that skipped Phoenix in Setup: the guest key only
+       sees guest modules until a Phoenix account is linked *@
+    <SettingsCard Title="Link your Phoenix account" Icon="@Icons.Material.Filled.Link" Class="mb-4"
+                  Helper="Then every module your account's tier allows can be downloaded here, not only the free ones.">
+        <Actions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Link"
+                       OnClick="() => _linkOpen = true">Link Phoenix account</MudButton>
+        </Actions>
+    </SettingsCard>
+}
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-4">@_error</MudAlert>
+}
+
+<RestartPendingAlert Count="_pendingChanges" />
+
+@if (_loading)
+{
+    <div class="tg-module-grid" aria-busy="true" aria-label="Loading modules">
+        @for (var i = 0; i < 6; i++)
+        {
+            <div class="tg-skeleton tg-skeleton--card"></div>
+        }
+    </div>
+}
+else if (_plugins.Count == 0 && _error is null)
+{
+    @if (_accountTier == "guest")
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.Storefront" Text="Nothing to show for guests yet. Link your Phoenix account to see more modules.">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="() => _linkOpen = true"
+                       StartIcon="@Icons.Material.Filled.Link">Link Phoenix account</MudButton>
+        </EmptyState>
+    }
+    else
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.Storefront" Text="Nothing here for your account tier yet. Check back soon." />
+    }
+}
+else
+{
+    <div class="tg-module-grid">
+        @foreach (var p in _plugins)
+        {
+            var status     = _statuses.TryGetValue(p.Slug, out var st) ? st : null;
+            var state      = status?.State ?? ModuleInstallState.NotInstalled;
+            var installed  = state is ModuleInstallState.Installed or ModuleInstallState.PendingInstall;
+            var hasUpdate  = installed && PluginInstaller.IsNewer(p.Version, status?.InstalledVersion);
+            var platformOk = Trion.Plugins.Sdk.PluginPlatforms.Supports(p.Platforms);
+            var platform   = Trion.Plugins.Sdk.PluginPlatforms.Label(p.Platforms);
+            var compatible = PluginInstaller.IsSdkCompatible(p.MinSdk) && platformOk;
+            var installing = _installing == p.Slug;
+
+                <MudCard Outlined="true" Class="tg-module-card">
+                    <MudCardHeader>
+                        <CardHeaderAvatar>
+                            @if (p.IconUrl is not null)
+                            {
+                                <MudAvatar>
+                                    <img src="@p.IconUrl" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" />
+                                </MudAvatar>
+                            }
+                            else
+                            {
+                                <MudAvatar Color="Color.Primary">
+                                    <MudIcon Icon="@Icons.Material.Filled.Extension" />
+                                </MudAvatar>
+                            }
+                        </CardHeaderAvatar>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6">@p.Name</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                v@(p.Version)@(p.Channel == "beta" ? " early access" : "") &bull; @p.Author
+                            </MudText>
+                        </CardHeaderContent>
+                        <CardHeaderActions>
+                            @if (platform is not null)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="@(platformOk ? Color.Default : Color.Warning)">@platform</MudChip>
+                            }
+                            @if (p.MinTier != "free")
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Warning">
+                                    @TierDisplayName(p.MinTier)+
+                                </MudChip>
+                            }
+                        </CardHeaderActions>
+                    </MudCardHeader>
+
+                    <MudCardContent>
+                        <MudText Typo="Typo.body2" Class="mb-2 tg-module-desc" title="@p.Description">@p.Description</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @FormatBytes(p.FileSize)
+                            @if (status?.InstalledVersion is { Length: > 0 } iv)
+                            {
+                                <span> &bull; installed v@(iv)</span>
+                            }
+                        </MudText>
+                        @if (!platformOk)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mt-2">
+                                @platform: this module does not run on @Trion.Plugins.Sdk.PluginPlatforms.CurrentName.
+                            </MudText>
+                        }
+                        else if (!compatible)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                                Needs Trion SDK @p.MinSdk or newer (this Trion has @PluginInstaller.HostSdkVersion.ToString(3)).
+                                Update Trion.Web first.
+                            </MudAlert>
+                        }
+                    </MudCardContent>
+
+                    <MudCardActions>
+                        @if (state == ModuleInstallState.PendingRemoval)
+                        {
+                            <MudChip T="string" Size="Size.Small">Removed – restart pending</MudChip>
+                            <MudButton Color="Color.Primary"
+                                       Size="Size.Small"
+                                       Disabled="@(_installing is not null || !compatible)"
+                                       OnClick="() => Install(p.Slug)">
+                                Reinstall
+                            </MudButton>
+                        }
+                        else if (installed)
+                        {
+                            @if (hasUpdate)
+                            {
+                                <MudButton Color="Color.Warning"
+                                           Variant="Variant.Filled"
+                                           StartIcon="@(installing ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.Upgrade)"
+                                           Size="Size.Small"
+                                           Disabled="@(_installing is not null || !compatible)"
+                                           OnClick="() => Install(p.Slug)">
+                                    @(installing ? "Updating..." : $"Update to v{p.Version}")
+                                </MudButton>
+                            }
+                            else
+                            {
+                                <MudButton Color="Color.Success"
+                                           StartIcon="@Icons.Material.Filled.CheckCircle"
+                                           Size="Size.Small"
+                                           Disabled="true">
+                                    @(state == ModuleInstallState.PendingInstall ? "Installed – restart pending" : "Installed")
+                                </MudButton>
+                            }
+                            @if (!Trion.Core.Plugins.CoreModules.Contains(p.Slug))
+                            {
+                                <MudButton Color="Color.Error"
+                                           StartIcon="@Icons.Material.Filled.Delete"
+                                           Size="Size.Small"
+                                           Disabled="@(_installing is not null)"
+                                           OnClick="() => Uninstall(p.Slug)">
+                                    Remove
+                                </MudButton>
+                            }
+                        }
+                        else
+                        {
+                            <MudButton Color="Color.Primary"
+                                       StartIcon="@(installing ? Icons.Material.Filled.HourglassEmpty : Icons.Material.Filled.Download)"
+                                       Size="Size.Small"
+                                       Disabled="@(_installing is not null || !compatible)"
+                                       OnClick="() => Install(p.Slug)">
+                                @(installing ? "Installing..." : "Install")
+                            </MudButton>
+                        }
+                    </MudCardActions>
+                </MudCard>
+        }
+    </div>
+}
+
+@if (_installMessage is not null)
+{
+    <MudAlert Severity="@_installSeverity" Class="mt-4" ShowCloseIcon="true"
+              CloseIconClicked="() => _installMessage = null">
+        @_installMessage
+    </MudAlert>
+}
+
+<PhoenixLinkDialog @bind-Visible="_linkOpen" OnLinked="LoadAsync" />
+
+@code {
+    private List<PluginStoreEntry>                    _plugins          = [];
+    private IReadOnlyDictionary<string, ModuleStatus> _statuses         = new Dictionary<string, ModuleStatus>();
+    private int                                       _pendingChanges;
+    private string                                    _accountTier      = "free";
+    private string?                                   _error;
+    private string?                                   _installing;
+    private string?                                   _installMessage;
+    private Severity                                  _installSeverity  = Severity.Info;
+    private bool                                      _loading          = true;
+    private bool                                      _checking;
+    private bool                                      _linked           = true;
+    private bool                                      _linkOpen;
+
+    protected override Task OnInitializedAsync()
+    {
+        PhoenixIdentity.AccountChanged += OnAccountChanged;
+        return LoadAsync();
+    }
+
+    // Linked or unlinked elsewhere (the account card): the catalog depends on the key
+    private void OnAccountChanged() => InvokeAsync(async () => { await LoadAsync(); StateHasChanged(); });
+
+    public void Dispose() => PhoenixIdentity.AccountChanged -= OnAccountChanged;
+
+    /// <summary>Loads the catalog for the active key; again after a Phoenix account is linked.</summary>
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        RefreshLocalState();
+        _linked = await PhoenixIdentity.HasAccountKeyAsync();
+        var (plugins, tier, error) = await StoreService.GetAvailablePluginsAsync();
+        _plugins      = [.. plugins];
+        _accountTier  = tier;
+        _error        = error;
+        _loading      = false;
+    }
+
+    private async Task Install(string slug)
+    {
+        _installing     = slug;
+        _installMessage = null;
+        var update      = _statuses.ContainsKey(slug);
+        StateHasChanged();
+
+        var result = await Installer.InstallAsync(slug);
+
+        _installing = null;
+        RefreshLocalState();
+        if (result.Success)
+        {
+            UpdateStatus.ModuleUpdated(slug);
+            _installSeverity  = Severity.Success;
+            _installMessage   = result.Live
+                ? "Module installed and loaded – no restart needed."
+                : "Module installed. Use Restart now above to load it.";
+
+            // A module that needs setting up first (PluginSetup) asks right away
+            if (!update && result.Live && result.InstalledPath is { } path && PluginNav.SetupFor(path) is { } setup)
+            {
+                StateHasChanged();
+                await Dialogs.ShowAsync<ModuleDialog>(Labels.Of(setup, setup.Title),
+                    new DialogParameters<ModuleDialog> { { d => d.Component, setup.Component } },
+                    new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true });
+            }
+        }
+        else
+        {
+            _installSeverity = Severity.Error;
+            _installMessage  = result.Error ?? "Installation failed.";
+        }
+        StateHasChanged();
+    }
+
+    private void Uninstall(string slug)
+    {
+        try
+        {
+            Installer.Uninstall(slug);
+            _installSeverity = Severity.Info;
+            _installMessage  = Installer.GetStatuses().ContainsKey(slug)
+                ? "Module removed. Restart Trion Control Panel to fully unload it."
+                : "Module removed.";
+        }
+        catch (Exception ex)
+        {
+            _installSeverity = Severity.Error;
+            _installMessage  = $"Could not remove the module: {ex.Message}";
+        }
+        RefreshLocalState();
+        StateHasChanged();
+    }
+
+    private async Task CheckForUpdates()
+    {
+        _checking       = true;
+        _installMessage = null;
+        StateHasChanged();
+
+        var updated = await AutoUpdater.CheckOnceAsync();
+
+        _checking        = false;
+        _installSeverity = updated > 0 ? Severity.Success : Severity.Info;
+        _installMessage  = updated switch
+        {
+            0 => "All installed modules are up to date.",
+            1 => "1 module updated.",
+            _ => $"{updated} modules updated.",
+        };
+        RefreshLocalState();
+    }
+
+    private void RefreshLocalState()
+    {
+        _statuses       = Installer.GetStatuses();
+        _pendingChanges = Installer.PendingChangeCount();
+    }
+
+    private static string TierDisplayName(string tier) => tier switch
+    {
+        "support"  => "Support",
+        "guardian" => "Guardian",
+        "champion" => "Champion",
+        "legend"   => "Legend",
+        _          => "Free",
+    };
+
+    private static string FormatBytes(long bytes) =>
+        bytes switch
+        {
+            < 1024             => $"{bytes} B",
+            < 1024 * 1024      => $"{bytes / 1024.0:F1} KB",
+            _                  => $"{bytes / (1024.0 * 1024):F1} MB",
+        };
+}

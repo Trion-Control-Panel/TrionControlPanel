@@ -1,0 +1,37 @@
+@* Every page needs a signed-in user, module pages included (they can't be relied on to
+   carry [Authorize]); only pages marked [AllowAnonymous] (Login, Setup, Error) open without.
+   Signed-out visitors go to the login page, and come back here after signing in. *@
+@using System.Reflection
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@inject NavigationManager Nav
+
+@if (_allowed)
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter, EditorRequired] public Type PageType { get; set; } = default!;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _allowed;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (PageType.GetCustomAttribute<AllowAnonymousAttribute>() is not null)
+        {
+            _allowed = true;
+            return;
+        }
+
+        var user = AuthState is null ? null : (await AuthState).User;
+        _allowed = user?.Identity?.IsAuthenticated == true;
+        if (!_allowed)
+        {
+            var here = "/" + Nav.ToBaseRelativePath(Nav.Uri);
+            Nav.NavigateTo($"login?returnUrl={Uri.EscapeDataString(here)}", forceLoad: true);
+        }
+    }
+}

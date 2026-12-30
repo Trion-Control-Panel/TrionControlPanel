@@ -1,0 +1,19 @@
+@page "/{*path:nonfile}"
+@* Catch-all. The server only knows Trion's own pages, so a full page load of a module
+   page (F5 on /dashboard) lands here first; the interactive router then shows the module
+   page, whose route is more specific. Only a real unknown address stays on this page. *@
+
+<PageTitle>Not found - Trion</PageTitle>
+
+@if (RendererInfo.IsInteractive)
+{
+    <PageHeader Eyebrow="Trion" Title="Page not found" />
+    <EmptyState Icon="@Icons.Material.Filled.ExploreOff" Text="There is no page at this address. If it belonged to a module, it may have been removed.">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="modules"
+                   StartIcon="@Icons.Material.Filled.Extension">Go to Modules</MudButton>
+    </EmptyState>
+}
+
+@code {
+    [Parameter] public string? Path { get; set; }
+}

@@ -1,0 +1,132 @@
+@* Trion Control Panel's own version and update. Shown on Installed Modules and in Settings → Updates. *@
+@using Trion.Core.Services.Update
+@using Trion.Web.Services
+@implements IDisposable
+
+@inject TrionWebAutoUpdateWorker Updater
+@inject ModuleAutoUpdateWorker   ModuleUpdater
+@inject UpdateStatusService      Status
+@inject ISnackbar                Snackbar
+
+<SettingsCard Title="Trion Control Panel" Icon="@Icons.Material.Filled.Dns" Helper="@VersionLine" Class="tg-update-card">
+    <Actions>
+        @if (Status.TrionCheckedAt is not null && Status.TrionError is null && Status.TrionRelease is null && !_checking && !_installing)
+        {
+            <StatusBadge State="StatusState.Up" Text="Up to date" />
+        }
+        @if (Status.TrionRelease is { } release && !_installing)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.SystemUpdate"
+                       OnClick="InstallAsync">
+                Update to v@(release.Version)
+            </MudButton>
+        }
+        <MudButton Variant="Variant.Outlined" Size="Size.Small"
+                   StartIcon="@Icons.Material.Filled.Refresh"
+                   Disabled="@(_checking || _installing)"
+                   OnClick="CheckAsync">
+            @(_checking ? "Checking..." : WithModules ? "Check for updates" : "Check now")
+        </MudButton>
+    </Actions>
+    <ChildContent>
+
+    @if (Status.TrionError is { } error && !_checking)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">Update check failed: @error</MudAlert>
+    }
+    else if (Status.TrionRelease is { } r && !_installing)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
+            <b>v@(r.Version)</b> is available (released @r.ReleasedAt.ToLocalTime().ToString("yyyy-MM-dd")).
+            @if (!string.IsNullOrWhiteSpace(r.Notes))
+            {
+                <div class="mt-1">@r.Notes</div>
+            }
+        </MudAlert>
+    }
+
+    @if (_installing)
+    {
+        <div class="mt-3">
+            <MudProgressLinear Value="@(_progress is { Percent: >= 0 } p ? p.Percent : 0)"
+                               Indeterminate="@(_progress is null)"
+                               Color="@(_progress?.IsError == true ? Color.Error : Color.Primary)"
+                               Rounded="true" Class="mb-2" />
+            <MudText Typo="Typo.body2">@(_progress is null ? "Starting..." : $"{_progress.Phase} – {_progress.StatusText}")</MudText>
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                Installing restarts Trion Control Panel. This page will disconnect – that's expected.
+                Give it a minute, then refresh.
+            </MudAlert>
+        </div>
+    }
+    </ChildContent>
+</SettingsCard>
+
+@code {
+    private string VersionLine =>
+        $"v{TrionWebUpdateService.CurrentVersion} • {TrionWebUpdateService.CurrentOs}"
+        + (Status.TrionCheckedAt is { } at ? $" • checked {at.ToLocalTime():g}" : "");
+    /// <summary>The button also asks the store for module updates (the Installed tab): each module then shows its Update button.</summary>
+    [Parameter] public bool WithModules { get; set; }
+
+    private bool            _checking;
+    private bool            _installing;
+    private UpdateProgress? _progress;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Status.Changed += OnStatusChanged;
+        _installing = Updater.IsInstalling;
+        // First visit since start: check once so the card isn't empty
+        if (Status.TrionCheckedAt is null)
+            await CheckAsync(byHand: false);
+    }
+
+    private Task CheckAsync() => CheckAsync(byHand: true);
+
+    private async Task CheckAsync(bool byHand)
+    {
+        _checking = true;
+        StateHasChanged();
+        try
+        {
+            await Updater.CheckNowAsync();
+            if (WithModules && byHand)
+            {
+                var modules = (await ModuleUpdater.CheckOnlyAsync()).Count;
+                Snackbar.Add(modules switch
+                {
+                    0 => "All installed modules are up to date.",
+                    1 => "1 module has an update.",
+                    _ => $"{modules} modules have updates.",
+                }, modules > 0 ? Severity.Info : Severity.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Update check failed: {ex.Message}", Severity.Error);
+        }
+        _checking = false;
+    }
+
+    private async Task InstallAsync()
+    {
+        if (Status.TrionRelease is not { } release) return;
+
+        _installing = true;
+        _progress   = null;
+        StateHasChanged();
+
+        var error = await Updater.InstallAsync(release, p => InvokeAsync(() => { _progress = p; StateHasChanged(); }));
+        if (error is not null)
+        {
+            Snackbar.Add($"Update failed: {error}", Severity.Error);
+            _installing = false;
+        }
+    }
+
+    private void OnStatusChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Status.Changed -= OnStatusChanged;
+}

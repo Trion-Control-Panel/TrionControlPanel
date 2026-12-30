@@ -1,0 +1,54 @@
+@* Phones (≤760px): a glass bottom tab bar replaces the side navigation.
+   Five items at most: up to three module pages, then Modules, Settings always last. *@
+@inject Trion.Core.Plugins.PluginNavRegistry PluginNav
+@inject Trion.Web.Services.UpdateStatusService UpdateStatus
+@inject Trion.Web.Services.PluginLabels Labels
+@implements IDisposable
+
+<nav class="tg-tabbar tg-glass" aria-label="Main navigation (phone)">
+    @foreach (var tab in Tabs)
+    {
+        <NavLink class="tg-tab" href="@tab.Href" Match="NavLinkMatch.Prefix" aria-label="@tab.Label">
+            <span aria-hidden="true">
+                @if (tab.Href == "settings" && UpdateStatus.UpdateCount > 0)
+                {
+                    <MudBadge Dot="true" Color="Color.Warning" Overlap="true"><MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Resolve(tab.Icon)" /></MudBadge>
+                }
+                else
+                {
+                    <MudIcon Icon="@Trion.Plugins.Sdk.Components.TrionIcons.Resolve(tab.Icon)" />
+                }
+            </span>
+            <span>@tab.Label</span>
+        </NavLink>
+    }
+</nav>
+
+@code {
+    private sealed record Tab(string Label, string Href, string Icon);
+
+    private IEnumerable<Tab> Tabs
+    {
+        get
+        {
+            var pages = PluginNav.Items.Select(i => new Tab(Labels.Of(i, i.Label), i.Href, i.Icon));
+            return pages.Take(3)
+                .Append(new Tab("Modules", "modules", Icons.Material.Filled.Extension))
+                .Append(new Tab("Settings", "settings", Icons.Material.Filled.Settings));
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        UpdateStatus.Changed += OnUpdatesChanged;
+        PluginNav.Changed    += OnUpdatesChanged;
+    }
+
+    private void OnUpdatesChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        UpdateStatus.Changed -= OnUpdatesChanged;
+        PluginNav.Changed    -= OnUpdatesChanged;
+    }
+}

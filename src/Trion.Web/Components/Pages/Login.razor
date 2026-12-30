@@ -1,128 +1,235 @@
 @page "/login"
 @layout BlankLayout
-@using Microsoft.AspNetCore.Components.Server.ProtectedBrowserStorage
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
 @using Trion.Core.Auth
 @using Trion.Core.Abstractions.Auth
 
 @inject EmulatorAuthService       AuthService
-@inject TokenService              TokenSvc
+@inject Trion.Web.Auth.SignInTickets Tickets
 @inject NavigationManager         Nav
-@inject ProtectedSessionStorage   SessionStorage
 @inject GlobalLocalizer           L
+@inject Trion.Core.Abstractions.Settings.ISettingsRepository SettingsRepo
+@inject IJSRuntime                JS
+@inject Trion.Web.Auth.ClientAddress Client
 
 <PageTitle>@L["Login_SignIn"] - Trion</PageTitle>
 
-<div class="login-bg">
-    <div class="login-glow"></div>
-
-    <div class="login-card trion-card">
-        <div class="trion-card-accent" style="width:100%;height:4px;border-radius:10px 10px 0 0;flex-shrink:0;"></div>
-        <div class="trion-card-body" style="padding:36px 40px 40px;">
-
-            <!-- Brand -->
-            <div class="d-flex justify-center align-center gap-3 mb-2">
-                <div class="trion-logo" style="width:40px;height:40px;flex-shrink:0;"></div>
-                <div>
-                    <div style="font-size:1.4rem;font-weight:800;letter-spacing:3px;
-                                color:var(--mud-palette-primary);line-height:1.1;">TRION</div>
-                    <div style="font-size:0.7rem;font-weight:500;letter-spacing:1.5px;
-                                color:var(--mud-palette-text-secondary);">CONTROL PANEL</div>
-                </div>
-            </div>
-
-            <MudDivider Class="my-5" />
-
-            <!-- Error -->
-            @if (!string.IsNullOrEmpty(_error))
-            {
-                <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
-            }
-
-            <!-- Fields -->
-            <MudTextField @bind-Value="_username"
-                          Label="@L["Login_Username"]"
-                          Variant="Variant.Outlined"
-                          Adornment="Adornment.Start"
-                          AdornmentIcon="@Icons.Material.Filled.Person"
-                          Immediate="false"
-                          Class="mb-4" />
-
-            <MudTextField @bind-Value="_password"
-                          Label="@L["Login_Password"]"
-                          Variant="Variant.Outlined"
-                          InputType="@_passwordInputType"
-                          Adornment="Adornment.End"
-                          AdornmentIcon="@_passwordIcon"
-                          OnAdornmentClick="TogglePasswordVisibility"
-                          Immediate="false"
-                          Class="mb-4" />
-
-            <MudButton Variant="Variant.Filled"
-                       Color="Color.Primary"
-                       FullWidth="true"
-                       Size="Size.Large"
-                       OnClick="HandleLoginAsync"
-                       Disabled="_loading">
-                @if (_loading)
-                {
-                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
-                }
-                <MudIcon Icon="@Icons.Material.Filled.Login" Class="mr-2" Style="font-size:18px;" />
-                @L["Login_SignIn"]
-            </MudButton>
-
-        </div>
-    </div>
-</div>
-
-@code {
-    private string  _username = string.Empty;
-    private string  _password = string.Empty;
-    private string? _error    = null;
-    private bool    _loading  = false;
-
-    private bool      _showPassword      = false;
-    private InputType _passwordInputType => _showPassword ? InputType.Text : InputType.Password;
-    private string    _passwordIcon      => _showPassword
-        ? Icons.Material.Filled.VisibilityOff
-        : Icons.Material.Filled.Visibility;
-
-    private void TogglePasswordVisibility() => _showPassword = !_showPassword;
-
-    private async Task HandleLoginAsync()
+@* lp-closed: the portal waits ("Step through the portal"); lp-opening: runes ignite, the vortex
+   surges and flashes; lp-open: the login tablet. Settings -> Appearance picks the style: the portal
+   with or without its intro, or plain (login-plain: no scene, the same form as a simple card). *@
+<div class="login-bg lp-@_stage.ToString().ToLowerInvariant() @(_plain ? "login-plain" : null)">
+    @if (!_plain)
     {
-        if (string.IsNullOrWhiteSpace(_username) || string.IsNullOrWhiteSpace(_password))
+        <LoginBackdrop />
+    }
+    <div class="login-glow"></div>
+    @if (!_plain)
+    {
+        <div class="lp-flash" aria-hidden="true"></div>
+    }
+
+    @if (_stage != Stage.Open)
+    {
+        <button type="button" class="lp-enter" autofocus disabled="@(_stage != Stage.Closed)" @onclick="EnterAsync">
+            <span class="lp-enter-line"><i></i><span class="lp-enter-text">Step through the portal</span><i></i></span>
+            <span class="lp-enter-hint">Click or press Enter</span>
+        </button>
+    }
+    else
+    {
+        @* A carved stone tablet standing in the portal (css/trion/login.css, "Login tablet") *@
+        <div class="login-card lt-tablet @(_appeared ? "lt-appear" : null)">
+            @foreach (var corner in new[] { "tl", "tr", "br", "bl" })
+            {
+                <svg class="lt-corner lt-@corner" viewBox="0 0 36 36" aria-hidden="true">
+                    <path d="M3,33 V10 L10,3 H33" />
+                    <path d="M9,28 V13 L13,9 H28" class="lt-corner-inner" />
+                    <path d="M3,10 L10,3 L13,6 L6,13 Z" class="lt-corner-gem" />
+                </svg>
+            }
+            <svg class="lt-crest" viewBox="0 0 120 44" aria-hidden="true">
+                <path d="M4,22 H40 M80,22 H116" class="lt-crest-line" />
+                <path d="M60,2 L82,22 L60,42 L38,22 Z" class="lt-crest-plate" />
+                <path d="M60,10 L72,22 L60,34 L48,22 Z" class="lt-crest-gem" />
+            </svg>
+
+            <div class="lt-body">
+
+                <!-- Brand -->
+                <div class="lt-brand">
+                    <div class="trion-logo" style="width:40px;height:40px;flex-shrink:0;"></div>
+                    <div>
+                        <div class="lt-title">TRION</div>
+                        <div class="lt-subtitle">CONTROL PANEL</div>
+                    </div>
+                </div>
+
+                <div class="lt-divider" aria-hidden="true"><span></span><i></i><span></span></div>
+
+                <!-- Error -->
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+                }
+
+                <!-- Fields: a real form, so Enter signs in (and password managers recognise it) -->
+                <form @onsubmit="HandleLoginAsync" @onsubmit:preventDefault="true">
+                <MudTextField @bind-Value="_username"
+                              Label="@L["Login_Username"]"
+                              Variant="Variant.Outlined"
+                              Adornment="Adornment.Start"
+                              AdornmentIcon="@Icons.Material.Filled.Person"
+                              AutoFocus="true"
+                              Immediate="true"
+                              UserAttributes="@(new() { ["autocomplete"] = "username" })"
+                              Class="mb-4" />
+
+                <MudTextField @bind-Value="_password"
+                              Label="@L["Login_Password"]"
+                              Variant="Variant.Outlined"
+                              InputType="@_passwordInputType"
+                              Adornment="Adornment.End"
+                              AdornmentIcon="@_passwordIcon"
+                              OnAdornmentClick="TogglePasswordVisibility"
+                              Immediate="true"
+                              UserAttributes="@(new() { ["autocomplete"] = "current-password" })"
+                              Disabled="@(_challengeToken is not null)"
+                              Class="mb-4" />
+
+                @if (_challengeToken is not null)
+                {
+                    <TwoFactorCodeField Type="@_challengeType" @bind-Code="_code" />
+                }
+
+                <div class="lt-button-glow">
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               FullWidth="true"
+                               Size="Size.Large"
+                               Class="lt-button"
+                               ButtonType="ButtonType.Submit"
+                               Disabled="_loading">
+                        @if (_loading)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                        }
+                        <MudIcon Icon="@Icons.Material.Filled.Login" Class="mr-2" Style="font-size:18px;" />
+                        @L["Login_SignIn"]
+                    </MudButton>
+                </div>
+                </form>
+
+                <p class="tg-helper mt-4 mb-0" style="text-align:center;">@L["Login_PhoenixHint"]</p>
+
+            </div>
+        </div>
+        }
+    </div>
+
+    @code {
+        private string  _username = string.Empty;
+        private string  _password = string.Empty;
+        private string? _error    = null;
+        private bool    _loading  = false;
+
+        private bool      _showPassword      = false;
+        private InputType _passwordInputType => _showPassword ? InputType.Text : InputType.Password;
+        private string    _passwordIcon      => _showPassword
+            ? Icons.Material.Filled.VisibilityOff
+            : Icons.Material.Filled.Visibility;
+
+        // Set while Phoenix waits for the 2FA code
+        private string? _challengeToken;
+        private string? _challengeType;
+        private string  _code = string.Empty;
+
+        [SupplyParameterFromQuery] public string? ReturnUrl { get; set; }
+
+        // -- Portal intro ---------------------------------------------------
+        private enum Stage { Closed, Opening, Open }
+        private Stage _stage    = Stage.Open;
+        private bool  _appeared;              // the tablet came out of the portal: play its entrance
+        private bool  _plain;                 // Settings -> Appearance: no portal at all
+
+        // Matches the opening in css/trion/login.css: the flash peaks as the tablet appears
+        private static readonly TimeSpan OpeningTime = TimeSpan.FromMilliseconds(1200);
+
+        protected override async Task OnInitializedAsync()
         {
-            _error = L["Login_Required"];
-            return;
+            var style = await LoginPortal.StyleAsync(SettingsRepo);
+            _plain = style == LoginStyle.Plain;
+            if (style == LoginStyle.PortalIntro)
+                _stage = Stage.Closed;
         }
 
-        _error   = null;
-        _loading = true;
-
-        try
+        private async Task EnterAsync()
         {
-            var authResult = await AuthService.AuthenticateAsync(_username, _password);
+            if (_stage != Stage.Closed) return;
+            _stage = Stage.Opening;
+            StateHasChanged();
 
-            if (!authResult.Success)
+            var reducedMotion = false;
+            try { reducedMotion = await JS.InvokeAsync<bool>("trionShell.prefersReducedMotion"); } catch (JSException) { }
+            if (!reducedMotion) await Task.Delay(OpeningTime);
+
+            _appeared = !reducedMotion;
+            _stage    = Stage.Open;
+        }
+
+        private void TogglePasswordVisibility() => _showPassword = !_showPassword;
+
+        private async Task HandleLoginAsync()
+        {
+            if (string.IsNullOrWhiteSpace(_username) || string.IsNullOrWhiteSpace(_password))
             {
-                _error = authResult.FailureReason ?? L["Login_Failed"];
+                _error = L["Login_Required"];
                 return;
             }
 
-            var user   = new AuthenticatedUser(authResult.Username!, authResult.GmLevel, "browser");
-            var tokens = await TokenSvc.IssueTokensAsync(user);
+            if (_challengeToken is not null && _code.Length != 6)
+            {
+                _error = "Enter the 6-digit verification code.";
+                return;
+            }
 
-            await SessionStorage.SetAsync("trion_access_token", tokens.AccessToken);
-            Nav.NavigateTo("/");
-        }
-        catch (Exception)
-        {
-            _error = L["Login_Error"];
-        }
-        finally
-        {
-            _loading = false;
-        }
+            _error   = null;
+            _loading = true;
+
+            try
+            {
+                var authResult = _challengeToken is null
+                    ? await AuthService.AuthenticateAsync(_username, _password, Client.Ip)
+                    : await AuthService.CompleteTwoFactorAsync(_challengeToken, _code, Client.Ip);
+
+                if (authResult.RequiresTwoFactor)
+                {
+                    (_challengeToken, _challengeType, _code) = (authResult.ChallengeToken, authResult.TwoFactorType, string.Empty);
+                    return;
+                }
+
+                if (!authResult.Success)
+                {
+                    _error = authResult.FailureReason ?? L["Login_Failed"];
+                    // Wrong code: retry. Expired or locked: start over from the password.
+                    if (_error.Contains("expired", StringComparison.OrdinalIgnoreCase) ||
+                        _error.Contains("locked",  StringComparison.OrdinalIgnoreCase) ||
+                        _error.Contains("Too many", StringComparison.OrdinalIgnoreCase))
+                        _challengeToken = null;
+                    return;
+                }
+
+                // The circuit can't set cookies: a one-time ticket hands the sign-in to /auth/signin
+                var ticket = Tickets.Issue(new AuthenticatedUser(authResult.Username!, authResult.GmLevel, Client.Ip.Length > 0 ? Client.Ip : "browser"));
+                var back   = Trion.Web.Auth.SignInEndpoints.SafeReturnUrl(ReturnUrl);
+                Nav.NavigateTo($"auth/signin?ticket={ticket}&returnUrl={Uri.EscapeDataString(back)}", forceLoad: true);
+            }
+            catch (Exception)
+            {
+                _error = L["Login_Error"];
+            }
+            finally
+            {
+                _loading = false;
+            }
     }
 }

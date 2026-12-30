@@ -1,0 +1,72 @@
+@* Shown by Blazor while the connection to Trion is lost (it replaces Blazor's plain default
+   box). Static HTML: the circuit is down when it shows, so no components or events. Blazor
+   sets a class on #components-reconnect-modal for each state and fills the attempt counter;
+   css/trion/shell.css ("Reconnect") shows the matching text, trion-shell.js handles the buttons. *@
+
+<div id="components-reconnect-modal" class="rc-modal" role="alertdialog" aria-live="assertive" aria-labelledby="rc-title">
+    <div class="rc-card tg-glass">
+        <svg class="rc-sigil" viewBox="0 0 100 100" aria-hidden="true">
+            <g class="rc-sigil-outer">
+                <circle cx="50" cy="50" r="46" />
+                <circle cx="50" cy="50" r="38" class="rc-dash" />
+                @for (var i = 0; i < 8; i++)
+                {
+                    <path d="M50,6 V14" transform="rotate(@(i * 45) 50 50)" />
+                }
+            </g>
+            @* A hearthstone (WoW's way home): a rounded stone with a carved, glowing rune *@
+            <g class="rc-sigil-inner">
+                <path class="rc-stone" d="M50,24 C63,24 72,33 72,47 C72,63 62,76 50,76 C38,76 28,63 28,47 C28,33 37,24 50,24 Z" />
+                <path class="rc-rune" d="@Spiral" />
+            </g>
+        </svg>
+
+        <div class="rc-state rc-show">
+            <h2 id="rc-title" class="rc-title">Connection lost</h2>
+            <p class="rc-text">
+                Reconnecting to Trion<span class="rc-attempt"> (attempt <span id="components-reconnect-current-attempt"></span>
+                of <span id="components-reconnect-max-retries"></span>)</span>&hellip;
+            </p>
+        </div>
+
+        <div class="rc-state rc-failed">
+            <h2 class="rc-title">Trion can't be reached</h2>
+            <p class="rc-text">Check that Trion is running, then try again.</p>
+            <button type="button" class="rc-button" data-reconnect="retry">Try again</button>
+        </div>
+
+        <div class="rc-state rc-rejected">
+            <h2 class="rc-title">Trion was restarted</h2>
+            <p class="rc-text">Reload the page to continue where you were.</p>
+            <button type="button" class="rc-button" data-reconnect="reload">Reload</button>
+        </div>
+
+        <div class="rc-state rc-paused">
+            <h2 class="rc-title">Paused</h2>
+            <p class="rc-text">Trion paused this tab while it wasn't in use.</p>
+            <button type="button" class="rc-button" data-reconnect="resume">Resume</button>
+        </div>
+
+        <div class="rc-state rc-resume-failed">
+            <h2 class="rc-title">This session ended</h2>
+            <p class="rc-text">Reload the page to continue.</p>
+            <button type="button" class="rc-button" data-reconnect="reload">Reload</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    // The carved rune: an arcane spiral, about two and a half turns from the stone's centre
+    private static readonly string Spiral = MakeSpiral();
+
+    private static string MakeSpiral()
+    {
+        var points = Enumerable.Range(0, 64).Select(i =>
+        {
+            var t = i / 63.0 * 5.2 * Math.PI;
+            var r = 0.85 * t;
+            return FormattableString.Invariant($"{50 + r * Math.Cos(t - Math.PI / 2):0.##},{51 + r * Math.Sin(t - Math.PI / 2):0.##}");
+        });
+        return "M" + string.Join(" L", points);
+    }
+}

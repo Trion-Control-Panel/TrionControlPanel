@@ -1,0 +1,25 @@
+@* Warns on every page while the PHP Trion runs has a known critical hole (Services/PhpAdvisoryCheck.cs) *@
+@inject PhpAdvisoryCheck Check
+
+@if (_result is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Filled" Dense="true" Class="mb-4 tg-alert-danger" Icon="@Icons.Material.Filled.GppBad">
+        <b>Your PHP @_result.Installed has a critical security hole</b> (@Trion.Core.Infrastructure.PhpAdvisory.Name):
+        anyone who can reach your website can take over this machine.
+        @if (_result.Source == "portable")
+        {
+            <text>Install PHP @_result.SafeVersion or newer in </text>
+            <a href="settings?tab=web-server-installation" style="color:inherit;text-decoration:underline">Settings → Web Server → Installation</a><text>.</text>
+        }
+        else
+        {
+            <text>Update PHP to @_result.SafeVersion or newer with your system's package updates, then restart PHP-FPM.</text>
+        }
+    </MudAlert>
+}
+
+@code {
+    private PhpAdvisoryCheck.Result? _result;
+
+    protected override async Task OnInitializedAsync() => _result = await Check.GetAsync();
+}

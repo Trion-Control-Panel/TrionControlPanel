@@ -1,0 +1,258 @@
+@* Phoenix account and the Trion sign-in, combined. Rail="true" (the side panel's foot):
+   a card with the account icon (opens the details: tier, point balance and the Legend
+   custom repacks). On hover or focus the whole card stretches out with the tier
+   and points, and Sign out / Sign in appears only then, at the end of the stretch
+   (trionNav, data-bulge-action). Rail="false": a compact header button for phones,
+   where the side panel is hidden; its details end with the same Sign out / Sign in. *@
+@using Microsoft.AspNetCore.Components.Authorization
+@using Trion.Core.Auth
+@using Trion.Core.Services.Phoenix
+@inject PhoenixAccountService   Account
+@inject PhoenixIdentityService  PhoenixIdentity
+@inject NavigationManager       Nav
+@inject GlobalLocalizer         L
+
+@if (Rail)
+{
+    <div class="tg-account-card">
+        <MudMenu Dense="true" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.BottomLeft"
+                 OpenChanged="OnOpenChanged">
+            <ActivatorContent>
+                <button type="button" class="trion-nav-item" aria-label="@AccountLabel" aria-haspopup="menu"
+                        data-bulge-action="tg-account-action" @onclick="e => context.ToggleAsync(e)">
+                    <span class="trion-nav-icon">
+                        <MudBadge Dot="true" Overlap="true" Color="Color.Success" Visible="@_buildReady">
+                            <MudIcon Icon="@Icons.Material.Filled.AccountCircle" />
+                        </MudBadge>
+                    </span>
+                    <span class="trion-nav-label">@AccountLabel</span>
+                </button>
+            </ActivatorContent>
+            <ChildContent>@Details(false)</ChildContent>
+        </MudMenu>
+
+        @* Shown only while the card is stretched *@
+        @if (_signedIn)
+        {
+            <button id="tg-account-action" type="button" class="tg-bulge-action tg-bulge-action--danger"
+                    aria-label="@L["Nav_SignOut"]" title="@L["Nav_SignOut"]" @onclick="SignOut">
+                <MudIcon Icon="@Icons.Material.Filled.Logout" />
+            </button>
+        }
+        else
+        {
+            <a id="tg-account-action" class="tg-bulge-action" href="login"
+               aria-label="@L["Nav_SignIn"]" title="@L["Nav_SignIn"]">
+                <MudIcon Icon="@Icons.Material.Filled.Login" />
+            </a>
+        }
+    </div>
+}
+else
+{
+    <MudMenu Dense="true" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
+             OpenChanged="OnOpenChanged">
+        <ActivatorContent>
+            <button type="button" class="tg-icon-btn" aria-label="@AccountLabel" title="@AccountLabel" aria-haspopup="menu"
+                    @onclick="e => context.ToggleAsync(e)">
+                <MudBadge Dot="true" Overlap="true" Color="Color.Success" Visible="@_buildReady">
+                    <MudIcon Icon="@Icons.Material.Filled.AccountCircle" />
+                </MudBadge>
+            </button>
+        </ActivatorContent>
+        <ChildContent>@Details(true)</ChildContent>
+    </MudMenu>
+}
+
+<PhoenixLinkDialog @bind-Visible="_linkOpen" OnLinked="RefreshAsync" />
+
+@code {
+    /// <summary>True: the card at the foot of the side panel. False: the phone header button.</summary>
+    [Parameter] public bool Rail { get; set; }
+
+    private PhoenixAccountStatus? _status;
+    private IReadOnlyList<CustomRepack> _customRepacks = [];
+    private readonly HashSet<int> _building = [];   // custom repacks seen building: the dot lights when one is done
+    private bool                  _loading;
+    private bool                  _buildReady;
+    private bool                  _signedIn;
+    private bool                  _linkOpen;
+    private string?               _linkedUsername;
+    private bool                  _signInAccount;   // Trion is signed in to with Phoenix: no unlinking
+
+    private string AccountLabel => _status is null
+        ? "Phoenix account"
+        : $"{(_status.IsAccount ? _status.TierName : "Guest")} · {PointsText(_status)}";
+
+    private RenderFragment Details(bool withSignIn) => __builder =>
+    {
+        <div class="tg-account-details">
+            <div class="tg-account-eyebrow">Phoenix account</div>
+
+            @if (_loading && _status is null)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+            }
+            else if (_status is null)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    Not connected to Phoenix. Link a Phoenix account, or check your internet connection.
+                </MudText>
+            }
+            else
+            {
+                <div class="d-flex align-center justify-space-between mb-2">
+                    <MudChip T="string" Size="Size.Small" Color="Color.Primary">
+                        @(_status.IsAccount ? _status.TierName : "Guest")
+                    </MudChip>
+                    @if (_status.EarlyAccess)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Early access</MudText>
+                    }
+                </div>
+
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Points (reset daily)</MudText>
+                <MudText Typo="Typo.h6" Class="mb-1">@PointsText(_status)</MudText>
+                @if (_status.Points >= 0 && _status.StartingPoints > 0)
+                {
+                    <MudProgressLinear Value="@(Math.Min(100.0, 100.0 * _status.Points / _status.StartingPoints))"
+                                       Color="Color.Primary" Rounded="true" Class="mb-3" />
+                }
+
+                @if (_customRepacks.Count > 0)
+                {
+                    <MudDivider Class="my-2" />
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">Custom repacks</MudText>
+                    @foreach (var repack in _customRepacks)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-1">@repack.Name</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@CustomStatusText(repack)</MudText>
+                        @if (repack.Build is not null)
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
+                                       StartIcon="@Icons.Material.Filled.Download" Class="mt-1" FullWidth="true"
+                                       OnClick="() => DownloadAsync(repack)">
+                                Download
+                            </MudButton>
+                        }
+                    }
+                }
+
+                @if (!_status.IsAccount)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-2">
+                        Guest keys have a small daily balance. Link a Phoenix account for more.
+                    </MudText>
+                }
+            }
+
+            <MudDivider Class="my-2" />
+            @if (_status?.IsAccount == true)
+            {
+                @if (!string.IsNullOrEmpty(_linkedUsername))
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+                        Linked: <b>@_linkedUsername</b>@(_signInAccount ? "" : " – can also sign in to Trion")
+                    </MudText>
+                }
+                <MudLink Href="@PhoenixAccountService.AccountPageUrl" Target="_blank" Typo="Typo.body2" Class="d-block">
+                    Manage account and devices
+                </MudLink>
+                @if (!_signInAccount && string.IsNullOrEmpty(_linkedUsername))
+                {
+                    @* Linked by an older version, which did not record the name *@
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" FullWidth="true" Class="mt-2"
+                               StartIcon="@Icons.Material.Filled.Link" OnClick="() => _linkOpen = true">Link again to sign in with it</MudButton>
+                }
+                @if (!_signInAccount)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Error" Class="mt-1"
+                               StartIcon="@Icons.Material.Filled.LinkOff" OnClick="UnlinkAsync">Unlink Phoenix account</MudButton>
+                }
+            }
+            else
+            {
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" Color="Color.Primary" FullWidth="true"
+                           StartIcon="@Icons.Material.Filled.Link" OnClick="() => _linkOpen = true">Link Phoenix account</MudButton>
+            }
+
+            @if (withSignIn)
+            {
+                <MudDivider Class="my-2" />
+                @if (_signedIn)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" FullWidth="true" OnClick="SignOut"
+                               StartIcon="@Icons.Material.Filled.Logout">@L["Nav_SignOut"]</MudButton>
+                }
+                else
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" FullWidth="true" Href="login"
+                               StartIcon="@Icons.Material.Filled.Login">@L["Nav_SignIn"]</MudButton>
+                }
+            }
+        </div>
+    };
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _signedIn = AuthState is not null && (await AuthState).User.Identity?.IsAuthenticated == true;
+    }
+
+    private async Task OnOpenChanged(bool open)
+    {
+        if (!open) return;
+        _buildReady = false;
+        await RefreshAsync();
+    }
+
+    private async Task DownloadAsync(CustomRepack repack)
+    {
+        var url = await Account.GetCustomRepackDownloadUrlAsync(repack.Id);
+        if (url is not null) Nav.NavigateTo(url, forceLoad: true);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+        try
+        {
+            _status         = await Account.GetStatusAsync();
+            _linkedUsername = await PhoenixIdentity.GetLinkedUsernameAsync();
+            _signInAccount  = await PhoenixIdentity.IsSignInAccountAsync();
+            _customRepacks  = _status?.IsAccount == true ? await Account.GetCustomRepacksAsync() : [];
+            foreach (var repack in _customRepacks)
+            {
+                if (repack.Building is not null) _building.Add(repack.Id);
+                else if (_building.Remove(repack.Id) && repack.Build is not null) _buildReady = true;
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task UnlinkAsync()
+    {
+        await PhoenixIdentity.UnlinkAsync();
+        await RefreshAsync();
+    }
+
+    // Clears the sign-in cookie (a plain request: the circuit can't touch cookies)
+    private void SignOut() => Nav.NavigateTo("auth/signout", forceLoad: true);
+
+    private static string PointsText(PhoenixAccountStatus s) =>
+        s.Points < 0 ? "Unlimited" : $"{s.Points:N0} pts";
+
+    private static string CustomStatusText(CustomRepack r) => r switch
+    {
+        { Building: { Status: "queued" } }   => r.Build is null ? "Waiting to be built" : $"{r.Build.Version}, an update is waiting to be built",
+        { Building: { } b }                  => $"Building{(b.Progress is int p ? $" ({p}%)" : "")}...",
+        { Build: { } build }                 => $"Ready: {build.Version}",
+        _                                    => "Not built yet",
+    };
+}

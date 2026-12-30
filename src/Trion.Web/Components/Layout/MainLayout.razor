@@ -1,51 +1,93 @@
 @inherits LayoutComponentBase
 @implements IDisposable
 @using System.Globalization
+@using Trion.Plugins.Sdk
 
 @inject ThemeState ThemeState
 @inject IJSRuntime JS
 
 <MudThemeProvider Theme="_theme" IsDarkMode="@ThemeState.IsDark" />
 <MudPopoverProvider />
-<MudDialogProvider />
+<MudDialogProvider CloseOnEscapeKey="true" />
 <MudSnackbarProvider />
 
-<MudLayout>
+<div class="tg-shell" data-nav="@_nav">
+    <a class="tg-skip" href="#main" @onclick="SkipToContentAsync" @onclick:preventDefault="true">Skip to content</a>
 
-    <MudAppBar Elevation="1" Dense="true">
-        <button class="trion-brand-btn" @onclick="DrawerToggle" title="Toggle sidebar">
-            <div class="trion-logo" style="width:22px;height:22px;flex-shrink:0;"></div>
-            <span class="trion-brand-trion">TRION</span>
-            <span class="trion-brand-sub">Control Panel</span>
+    <aside id="tg-nav" class="tg-nav" aria-label="Navigation" inert="@(_nav == NavHidden)">
+        @* The rail's glass is drawn by trion-shell.js (trionNav) as one shape, so the item
+           under the pointer can stretch the rail outward with its name inside *@
+        <div class="tg-nav-surface" aria-hidden="true"><div class="tg-nav-fill"></div></div>
+        <a class="tg-nav-tab" aria-hidden="true" tabindex="-1"></a>
+        <div class="tg-nav-controls">
+            <div class="tg-pill-group">
+                <button type="button" class="tg-icon-btn" aria-controls="tg-nav"
+                        aria-label="Hide navigation" title="Hide"
+                        @onclick="() => SetNavAsync(NavHidden)">
+                    <MudIcon Icon="@Icons.Material.Outlined.ChevronLeft" />
+                </button>
+            </div>
+        </div>
+        <div class="tg-nav-scroll">
+            <NavMenu />
+        </div>
+        <div class="tg-nav-foot">
+            <AccountMenu Rail="true" />
+        </div>
+    </aside>
+
+    @* Hidden nav: an invisible strip on the left edge reveals a handle on hover or focus *@
+    <div class="tg-edge">
+        <button type="button" class="tg-edge-handle tg-glass" aria-controls="tg-nav" aria-expanded="false"
+                aria-label="Show navigation" title="Show navigation" @onclick="() => SetNavAsync(NavRail)">
+            <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" />
         </button>
-        <MudSpacer />
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
+    </div>
+
+    <header class="tg-header tg-glass">
+        <div class="tg-header-left">
+            <a class="trion-brand-btn" href="" aria-label="Trion Control Panel, home">
+                <span class="trion-logo" style="width:22px;height:22px;"></span>
+                <span class="trion-brand-trion">TRION</span>
+                <span class="trion-brand-sub">Control Panel</span>
+            </a>
+        </div>
+        <div class="tg-header-right">
+            @* Session countdown, updated every second by idle-logout.js *@
+            <div id="trion-idle-timer" class="trion-session-badge" role="timer" aria-label="Time until automatic sign-out"
+                 title="Time until automatic sign-out">
+                <MudIcon Icon="@Icons.Material.Outlined.Timer" />
+                <span id="trion-idle-countdown">15:00</span>
+            </div>
+            @if (Trion.Core.Constants.PhoenixBackend.IsBeta)
+            {
+                <span class="tg-beta-badge" title="Using the beta Phoenix backend (@Trion.Core.Constants.PhoenixBackend.Host)">BETA</span>
+            }
+            <HeaderActions />
+            <span class="tg-phone-only"><AccountMenu /></span>
             <ThemeSwitcher />
             <LanguageSelector />
-        </MudStack>
-    </MudAppBar>
+        </div>
+    </header>
 
-    <MudDrawer @bind-Open="_drawerOpen"
-               ClipMode="DrawerClipMode.Always"
-               Elevation="0"
-               Variant="DrawerVariant.Mini"
-               MiniWidth="60px"
-               Width="220px">
-        <NavMenu />
-    </MudDrawer>
+    @* The page area: modules' top bar, then the page with modules' side column next to it *@
+    <div class="tg-work">
+        <ModulePanels Placement="PanelPlacement.Top" />
+        <div class="tg-work-row">
+            <main id="main" class="tg-main" tabindex="-1">
+                <div class="tg-content">
+                    <PhoenixMaintenanceBanner />
+                    <PhpAdvisoryBanner />
+                    @Body
+                </div>
+            </main>
+            <ModulePanels Placement="PanelPlacement.Side" />
+        </div>
+    </div>
 
-    <MudMainContent>
-        <MudContainer MaxWidth="MaxWidth.False" Class="pa-6 pt-4">
-            @Body
-        </MudContainer>
-    </MudMainContent>
+    <ModulePanels Placement="PanelPlacement.Bottom" />
 
-</MudLayout>
-
-<!-- Session countdown badge -- updated every second by idle-logout.js -->
-<div id="trion-idle-timer" class="trion-session-badge">
-    <MudIcon Icon="@Icons.Material.Outlined.Timer" Style="font-size:14px;" />
-    <span id="trion-idle-countdown">15:00</span>
+    <PhoneTabBar />
 </div>
 
 <div id="blazor-error-ui" data-nosnippet>
@@ -55,8 +97,12 @@
 </div>
 
 @code {
-    private bool     _drawerOpen = false;
-    private MudTheme _theme      = TrionThemes.BuildMudTheme("TrionBlue");
+    private const string NavRail     = "rail";
+    private const string NavHidden   = "hidden";
+    private const string NavKey      = "trion_nav";
+
+    private string   _nav   = NavRail;
+    private MudTheme _theme = TrionThemes.BuildMudTheme("TrionBlue");
 
     protected override void OnInitialized()
     {
@@ -95,17 +141,22 @@
         }
 
         // Restore persisted color
-        var savedColor = await JS.InvokeAsync<string?>("localStorage.getItem", "trion_theme_color");
+        var savedNav = await JS.InvokeAsync<string?>("trionStore.get", NavKey);
+        if (savedNav is NavRail or NavHidden) _nav = savedNav; // an old "expanded" falls back to the rail
+
+        var savedColor = await JS.InvokeAsync<string?>("trionStore.get", "trion_theme_color");
         if (!string.IsNullOrWhiteSpace(savedColor) && TrionThemes.All.Any(t => t.Id == savedColor))
             ThemeState.SetColor(savedColor);
 
         // Restore persisted variant
-        var savedDark = await JS.InvokeAsync<string?>("localStorage.getItem", "trion_theme_dark");
+        var savedDark = await JS.InvokeAsync<string?>("trionStore.get", "trion_theme_dark");
         if (!string.IsNullOrWhiteSpace(savedDark) && bool.TryParse(savedDark, out var isDark))
             ThemeState.SetVariant(isDark);
 
         // Rebuild theme after restore (fires OnChanged if either changed)
         _theme = TrionThemes.BuildMudTheme(ThemeState.CurrentColorId);
+        await JS.InvokeVoidAsync("trionShell.setTheme", ThemeState.IsDark);
+        await JS.InvokeVoidAsync("trionNav.init");
         await InvokeAsync(StateHasChanged);
 
         // Start inactivity timer -- logs out after 15 min of no user activity
@@ -115,10 +166,21 @@
     private void OnThemeChanged()
     {
         _theme = TrionThemes.BuildMudTheme(ThemeState.CurrentColorId);
-        InvokeAsync(StateHasChanged);
+        InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            try { await JS.InvokeVoidAsync("trionShell.setTheme", ThemeState.IsDark); }
+            catch (JSDisconnectedException) { }
+        });
     }
 
-    private void DrawerToggle() => _drawerOpen = !_drawerOpen;
+    private async Task SetNavAsync(string state)
+    {
+        _nav = state;
+        await JS.InvokeVoidAsync("trionStore.set", NavKey, state);
+    }
+
+    private async Task SkipToContentAsync() => await JS.InvokeVoidAsync("trionShell.focusMain");
 
     public void Dispose()
     {

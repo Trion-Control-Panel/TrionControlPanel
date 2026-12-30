@@ -1,0 +1,54 @@
+/* ==========================================================================
+   Glass recipe: chrome and overlays only (header, panels, dialogs, menus), never
+   content cards.
+   ========================================================================== */
+
+/* ==========================================================================
+   Glass recipe -- chrome and overlays only, never content cards
+   ========================================================================== */
+/* Popovers keep MudBlazor's own (fixed) positioning: the sheen needs no relative parent there */
+.tg-glass,
+.mud-dialog,
+.mud-snackbar { position: relative; }
+
+.tg-glass,
+.mud-popover.mud-popover-open,
+.mud-dialog,
+.mud-snackbar {
+    background: var(--glass-solid);
+    border: 1px solid var(--glass-rim);
+    box-shadow: var(--glass-shadow);
+    color: var(--text-primary);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .tg-glass,
+    .mud-popover.mud-popover-open,
+    .mud-snackbar {
+        background: var(--glass-panel);
+        -webkit-backdrop-filter: var(--glass-frost);
+                backdrop-filter: var(--glass-frost);
+    }
+}
+
+/* Edge sheen: a 1px gradient border catching the light */
+.tg-glass::before,
+.mud-popover.mud-popover-open::before,
+.mud-dialog::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(160deg,
+        var(--glass-edge-light) 0%,
+        var(--glass-edge-soft) 30%,
+        var(--glass-edge-soft) 62%,
+        var(--glass-edge-light) 78%,
+        var(--glass-edge-soft) 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+            mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+    pointer-events: none;
+    opacity: .55;
+}

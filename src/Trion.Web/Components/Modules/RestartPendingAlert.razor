@@ -1,0 +1,56 @@
+@* Shown on both Modules tabs while module changes wait for a restart, with a button
+   that restarts Trion Control Panel and reloads the page once it answers again. *@
+@inject Trion.Web.Services.TrionWebRestarter Restarter
+@inject IJSRuntime                           JS
+
+@if (Count > 0)
+{
+    <MudAlert Severity="@(_error is null ? Severity.Info : Severity.Error)" Class="mb-4" Icon="@Icons.Material.Filled.RestartAlt">
+        <div class="d-flex align-center flex-wrap gap-3">
+            <span>
+                @if (_error is not null)
+                {
+                    @_error
+                }
+                else if (_restarting)
+                {
+                    @("Restarting Trion Control Panel... this page reloads when it is back.")
+                }
+                else
+                {
+                    @(Count == 1
+                        ? "1 module change is waiting. Restart Trion Control Panel to apply it."
+                        : $"{Count} module changes are waiting. Restart Trion Control Panel to apply them.")
+                }
+            </span>
+            @if (!_restarting)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.RestartAlt" OnClick="RestartAsync">Restart now</MudButton>
+            }
+            else
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            }
+        </div>
+    </MudAlert>
+}
+
+@code {
+    [Parameter] public int Count { get; set; }
+
+    private bool    _restarting;
+    private string? _error;
+
+    private async Task RestartAsync()
+    {
+        _error      = null;
+        _restarting = true;
+        // Start watching before the server goes away; the circuit drops with it
+        try { await JS.InvokeVoidAsync("trionShell.reloadWhenBack"); }
+        catch (JSException) { }
+
+        _error = Restarter.Restart();
+        if (_error is not null) _restarting = false;
+    }
+}

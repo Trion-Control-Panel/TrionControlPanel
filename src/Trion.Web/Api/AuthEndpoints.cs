@@ -21,6 +21,12 @@ public static class AuthEndpoints
             .RequireRateLimiting("auth")
             .AllowAnonymous();
 
+        group.MapPost("/verify-2fa", VerifyTwoFactor)
+            .WithName("VerifyTwoFactor")
+            .WithSummary("Complete a login that answered 202 with a Phoenix 2FA challenge.")
+            .RequireRateLimiting("auth")
+            .AllowAnonymous();
+
         group.MapPost("/refresh", Refresh)
             .WithName("RefreshToken")
             .WithSummary("Exchange the refresh cookie for a new access token.")
@@ -36,7 +42,7 @@ public static class AuthEndpoints
 
     // -- POST /api/auth/login ----------------------------------------------
 
-    private static async Task<Results<Ok<LoginResponse>, UnauthorizedHttpResult, BadRequest<string>>> Login(
+    private static async Task<Results<Ok<LoginResponse>, Accepted<TwoFactorChallenge>, UnauthorizedHttpResult, BadRequest<string>>> Login(
         [FromBody] LoginRequest      request,
         HttpContext                  ctx,
         EmulatorAuthService          authService,
@@ -51,6 +57,34 @@ public static class AuthEndpoints
 
         var authResult = await authService.AuthenticateAsync(
             request.Username, request.Password, ip, ct);
+
+        return await IssueOrChallengeAsync(authResult, ctx, tokenService, ip, ct);
+    }
+
+    // -- POST /api/auth/verify-2fa -----------------------------------------
+
+    private static async Task<Results<Ok<LoginResponse>, Accepted<TwoFactorChallenge>, UnauthorizedHttpResult, BadRequest<string>>> VerifyTwoFactor(
+        [FromBody] VerifyTwoFactorRequest request,
+        HttpContext                       ctx,
+        EmulatorAuthService               authService,
+        TokenService                      tokenService,
+        CancellationToken                 ct)
+    {
+        if (string.IsNullOrWhiteSpace(request.ChallengeToken) || string.IsNullOrWhiteSpace(request.Code))
+            return TypedResults.BadRequest("Challenge token and code are required.");
+
+        var ip         = GetClientIp(ctx);
+        var authResult = await authService.CompleteTwoFactorAsync(request.ChallengeToken, request.Code, ip, ct);
+
+        return await IssueOrChallengeAsync(authResult, ctx, tokenService, ip, ct);
+    }
+
+    private static async Task<Results<Ok<LoginResponse>, Accepted<TwoFactorChallenge>, UnauthorizedHttpResult, BadRequest<string>>> IssueOrChallengeAsync(
+        AuthResult authResult, HttpContext ctx, TokenService tokenService, string ip, CancellationToken ct)
+    {
+        if (authResult.RequiresTwoFactor)
+            return TypedResults.Accepted((string?)null,
+                new TwoFactorChallenge(true, authResult.ChallengeToken!, authResult.TwoFactorType ?? "email"));
 
         if (!authResult.Success)
             return TypedResults.Unauthorized();
@@ -148,6 +182,16 @@ public static class AuthEndpoints
 public sealed record LoginRequest(
     string Username,
     string Password);
+
+public sealed record VerifyTwoFactorRequest(
+    string ChallengeToken,
+    string Code);
+
+/// <summary>202 body from /api/auth/login when the Phoenix account needs a second factor.</summary>
+public sealed record TwoFactorChallenge(
+    bool   RequiresTwoFactor,
+    string ChallengeToken,
+    string Type);
 
 public sealed record LoginResponse(
     string AccessToken,

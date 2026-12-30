@@ -1,0 +1,373 @@
+@* Settings → Notifications: allow push notifications on this browser and choose what they are about. *@
+@using Trion.Web.Services.Notifications
+@implements IAsyncDisposable
+
+@inject PushNotificationService Push
+@inject IJSRuntime              JS
+@inject ISnackbar               Snackbar
+@inject Trion.Core.Plugins.PluginNavRegistry Registry
+@inject Trion.Web.Services.PluginLabels Labels
+@inject Trion.Web.Services.Window.WindowLinkStore WindowLinks
+
+@if (_prefs is null)
+{
+    <div aria-busy="true" aria-label="Loading notification settings">
+        <div class="tg-skeleton tg-skeleton--line" style="width:40%;"></div>
+        <div class="tg-skeleton tg-skeleton--row"></div>
+        <div class="tg-skeleton tg-skeleton--row"></div>
+    </div>
+    return;
+}
+
+<div class="tg-set-stack">
+
+<SettingsCard Title="Push notifications" Icon="@Icons.Material.Filled.Notifications"
+              Helper="Trion sends a notification to every browser turned on below, even when no Trion tab is open.">
+    <Actions>
+        <MudSwitch T="bool" @bind-Value="_enabled" Color="Color.Primary" aria-label="Allow push notifications" />
+    </Actions>
+</SettingsCard>
+
+<SettingsCard Title="This browser" Icon="@Icons.Material.Filled.Devices"
+              Helper="Turn notifications on or off for the browser you are using now.">
+@if (_browser is null)
+{
+    <div class="tg-skeleton tg-skeleton--row" style="max-width:420px;" aria-busy="true"></div>
+}
+else if (!_browser.Secure)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true">
+        Browsers only allow push notifications over HTTPS (or on localhost). Open Trion Control Panel through an
+        <b>https://</b> address to turn them on here.
+    </MudAlert>
+}
+else if (_browser.Embedded)
+{
+    <MudAlert Severity="Severity.Info" Dense="true">
+        The Trion window cannot receive push notifications. Open Trion Control Panel in Chrome, Edge or Firefox
+        (on this PC or your phone) and turn them on there.
+    </MudAlert>
+}
+else if (!_browser.Supported)
+{
+    <MudAlert Severity="Severity.Info" Dense="true">
+        This browser does not support push notifications. On iPhone and iPad, add Trion to the home screen first.
+    </MudAlert>
+}
+else
+{
+    <div class="d-flex align-center flex-wrap gap-3">
+        @if (_browser.Permission == "denied")
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">
+                Notifications are blocked for this site. Allow them in the browser's site settings, then reload.
+            </MudAlert>
+        }
+        else if (ThisBrowserOn)
+        {
+            <MudChip T="string" Color="Color.Success" Icon="@Icons.Material.Filled.NotificationsActive">On</MudChip>
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="TestAsync"
+                       StartIcon="@Icons.Material.Filled.Send">Send test</MudButton>
+            <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Error" Disabled="_busy" OnClick="TurnOffAsync">
+                Turn off
+            </MudButton>
+        }
+        else
+        {
+            <MudChip T="string" Icon="@Icons.Material.Filled.NotificationsOff">Off</MudChip>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="_busy" OnClick="TurnOnAsync"
+                       StartIcon="@Icons.Material.Filled.NotificationsActive">
+                Turn on for this browser
+            </MudButton>
+        }
+    </div>
+}
+</SettingsCard>
+
+<SettingsCard Title="Notify me when" Icon="@Icons.Material.Filled.NotificationsActive"
+              Helper="@(_enabled ? null : "Turn on push notifications above to choose these.")">
+<div class="d-flex flex-column">
+    <MudCheckBox T="bool" @bind-Value="_serverCrashed"    Color="Color.Primary" Disabled="!_enabled">A game server crashes</MudCheckBox>
+    <MudCheckBox T="bool" @bind-Value="_serverStartStop"  Color="Color.Primary" Disabled="!_enabled">A game server starts or stops</MudCheckBox>
+    <MudCheckBox T="bool" @bind-Value="_serviceStopped"   Color="Color.Primary" Disabled="!_enabled">MySQL or the web server stops</MudCheckBox>
+    <MudCheckBox T="bool" @bind-Value="_updatesAvailable" Color="Color.Primary" Disabled="!_enabled">Trion Control Panel or a module has an update</MudCheckBox>
+</div>
+</SettingsCard>
+
+@* Topics added by modules (PluginNotificationTopic) *@
+@if (Registry.NotificationTopics.Count > 0)
+{
+    <SettingsCard Title="From your modules" Icon="@Icons.Material.Filled.Extension">
+    <div class="d-flex flex-column">
+        @foreach (var t in Registry.NotificationTopics)
+        {
+            <MudCheckBox T="bool" Value="@TopicOn(t)" ValueChanged="@(v => _topics[t.Key] = v)"
+                         Color="Color.Primary" Disabled="!_enabled">
+                @Labels.Of(t, t.Label)
+                <span class="tg-helper" style="display:block;">@Labels.Of(t, t.Description)</span>
+            </MudCheckBox>
+        }
+    </div>
+    </SettingsCard>
+}
+
+<SettingsCard Title="Browsers receiving notifications" Icon="@Icons.Material.Filled.Language">
+@if (_subs.Count == 0)
+{
+    <MudText Typo="Typo.body2" Color="Color.Secondary">No browsers yet. Turn notifications on above and this one shows up here.</MudText>
+}
+else
+{
+    <MudSimpleTable Dense="true" Outlined="true">
+        <tbody>
+            @foreach (var s in _subs)
+            {
+                <tr>
+                    <td>
+                        @s.Label
+                        @if (s.Endpoint == _browser?.Endpoint)
+                        {
+                            <MudChip T="string" Size="Size.Small" Class="ml-2">this browser</MudChip>
+                        }
+                    </td>
+                    <td>Added @s.AddedAt.ToLocalTime().ToString("g")</td>
+                    <td style="text-align:right;">
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error"
+                                       title="Stop sending to this browser" Disabled="_busy"
+                                       OnClick="@(() => RemoveAsync(s))" />
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+}
+</SettingsCard>
+
+<SettingsCard Title="Trion window" Icon="@Icons.Material.Filled.DesktopWindows"
+              Helper="Trion.exe on Windows: its tray icon shows these notifications as Windows notifications, also while nobody is signed in. A window links itself when you sign in inside it.">
+    <Actions>
+        @if (_windows.Count > 0)
+        {
+            <MudButton Variant="Variant.Outlined" Size="Size.Small" Disabled="_busy" OnClick="TestAsync"
+                       StartIcon="@Icons.Material.Filled.Send">Send test</MudButton>
+        }
+    </Actions>
+    <ChildContent>
+@if (_windows.Count == 0)
+{
+    <MudText Typo="Typo.body2" Color="Color.Secondary">No Trion window linked yet.</MudText>
+}
+else
+{
+    <MudSimpleTable Dense="true" Outlined="true">
+        <tbody>
+            @foreach (var w in _windows)
+            {
+                <tr>
+                    <td>@w.Label</td>
+                    <td>Linked @w.CreatedAt.ToLocalTime().ToString("g")@(w.LastSeen is { } seen ? $" · seen {seen.ToLocalTime():g}" : "")</td>
+                    <td style="text-align:right;">
+                        <MudIconButton Icon="@Icons.Material.Filled.LinkOff" Size="Size.Small" Color="Color.Error"
+                                       title="Unlink this window: it stops getting notifications until someone signs in inside it again"
+                                       Disabled="_busy" OnClick="@(() => UnlinkAsync(w))" />
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+}
+    </ChildContent>
+</SettingsCard>
+
+<div class="tg-set-save">
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+               Disabled="_busy" OnClick="SaveAsync">
+        Save
+    </MudButton>
+</div>
+
+</div>
+
+@code {
+    private sealed record BrowserState(bool Supported, bool Secure, string Permission, string? Endpoint, bool Embedded = false);
+    private sealed record SubscribeResult(string? Endpoint, string? P256dh, string? Auth, string? Label, string? Error);
+
+    private NotificationPreferences?         _prefs;
+    private IReadOnlyList<PushSubscription>  _subs = [];
+    private IReadOnlyList<Trion.Web.Services.Window.WindowLink> _windows = [];
+    private BrowserState?                    _browser;
+    private IJSObjectReference?              _module;
+    private bool                             _busy;
+
+    private bool _enabled, _serverCrashed, _serverStartStop, _serviceStopped, _updatesAvailable;
+    // Only the module topics changed on this page; the rest come from the saved preferences
+    private readonly Dictionary<string, bool> _topics = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool TopicOn(Trion.Plugins.Sdk.PluginNotificationTopic t) =>
+        _topics.TryGetValue(t.Key, out var on) ? on :
+        _prefs!.Topics.TryGetValue(t.Key, out var saved) ? saved : t.DefaultOn;
+
+    private bool ThisBrowserOn =>
+        _browser is { Endpoint: { } e, Permission: "granted" } && _subs.Any(s => s.Endpoint == e);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _prefs            = await Push.GetPreferencesAsync();
+        _enabled          = _prefs.Enabled;
+        _serverCrashed    = _prefs.ServerCrashed;
+        _serverStartStop  = _prefs.ServerStartStop;
+        _serviceStopped   = _prefs.ServiceStopped;
+        _updatesAvailable = _prefs.UpdatesAvailable;
+        _subs             = await Push.GetSubscriptionsAsync();
+        _windows          = await WindowLinks.GetAllAsync();
+    }
+
+    private async Task UnlinkAsync(Trion.Web.Services.Window.WindowLink w)
+    {
+        await WindowLinks.RevokeAsync(w.Id);
+        _windows = await WindowLinks.GetAllAsync();
+        Snackbar.Add("Window unlinked.", Severity.Info);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _module  = await JS.InvokeAsync<IJSObjectReference>("import", "./js/push.js");
+            _browser = await _module.InvokeAsync<BrowserState>("state");
+        }
+        catch (JSException)
+        {
+            _browser = new BrowserState(false, true, "default", null);
+        }
+        StateHasChanged();
+    }
+
+    private async Task TurnOnAsync()
+    {
+        if (_module is null) return;
+        _busy = true;
+        try
+        {
+            var r = await _module.InvokeAsync<SubscribeResult>("subscribe", Push.PublicKey);
+            if (r.Error is not null || r.Endpoint is null || r.P256dh is null || r.Auth is null)
+            {
+                Snackbar.Add(r.Error ?? "The browser did not return a subscription.", Severity.Warning);
+            }
+            else
+            {
+                await Push.AddSubscriptionAsync(new PushSubscription(r.Endpoint, r.P256dh, r.Auth,
+                    r.Label ?? "Browser", DateTimeOffset.Now));
+                if (!_enabled)
+                {
+                    _enabled = true;
+                    await SaveCoreAsync();
+                }
+                Snackbar.Add("Push notifications are on for this browser.", Severity.Success);
+            }
+        }
+        catch (JSException ex)
+        {
+            Snackbar.Add($"Could not turn on notifications: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            await RefreshAsync();
+        }
+    }
+
+    private async Task TurnOffAsync()
+    {
+        if (_module is null) return;
+        _busy = true;
+        try
+        {
+            var endpoint = await _module.InvokeAsync<string?>("unsubscribe") ?? _browser?.Endpoint;
+            if (endpoint is not null) await Push.RemoveSubscriptionAsync(endpoint);
+            Snackbar.Add("Push notifications are off for this browser.", Severity.Info);
+        }
+        catch (JSException ex)
+        {
+            Snackbar.Add($"Could not turn off notifications: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            await RefreshAsync();
+        }
+    }
+
+    private async Task RemoveAsync(PushSubscription s)
+    {
+        _busy = true;
+        if (s.Endpoint == _browser?.Endpoint && _module is not null)
+        {
+            try { await _module.InvokeAsync<string?>("unsubscribe"); } catch (JSException) { }
+        }
+        await Push.RemoveSubscriptionAsync(s.Endpoint);
+        await RefreshAsync();
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        var sent = await Push.NotifyAsync(NotificationKind.Test, "Trion test notification",
+            "Notifications from Trion Control Panel work.", "/settings?tab=notifications");
+        Snackbar.Add(sent > 0 ? $"Test sent ({sent} browser(s) or Trion window(s))." : "The test could not be delivered. See the log for details.",
+            sent > 0 ? Severity.Success : Severity.Warning);
+        await RefreshAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            await SaveCoreAsync();
+            Snackbar.Add("Notification settings saved.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Could not save: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SaveCoreAsync()
+    {
+        // A module's own Settings tab may have switched a topic since this page loaded
+        var current = await Push.GetPreferencesAsync();
+        var topics  = new Dictionary<string, bool>(current.Topics, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, on) in _topics) topics[key] = on;
+
+        _prefs = current with
+        {
+            Topics           = topics,
+            Enabled          = _enabled,
+            ServerCrashed    = _serverCrashed,
+            ServerStartStop  = _serverStartStop,
+            ServiceStopped   = _serviceStopped,
+            UpdatesAvailable = _updatesAvailable,
+        };
+        await Push.SavePreferencesAsync(_prefs);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _subs = await Push.GetSubscriptionsAsync();
+        if (_module is not null)
+        {
+            try { _browser = await _module.InvokeAsync<BrowserState>("state"); } catch (JSException) { }
+        }
+        _busy = false;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null) return;
+        try { await _module.DisposeAsync(); } catch (JSDisconnectedException) { }
+    }
+}

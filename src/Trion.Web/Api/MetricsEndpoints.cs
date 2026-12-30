@@ -8,8 +8,8 @@ public static class MetricsEndpoints
     public static IEndpointRouteBuilder MapMetricsEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/metrics")
-            .WithTags("Metrics");
-        // TODO (M3): add .RequireAuthorization("RequireGmLevel1") once auth is wired
+            .WithTags("Metrics")
+            .RequireAuthorization("RequireGmLevel1");
 
         group.MapGet("/machine", GetMachineMetrics)
             .WithName("GetMachineMetrics")

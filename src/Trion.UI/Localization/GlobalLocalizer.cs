@@ -1,8 +1,9 @@
 ﻿using Microsoft.Extensions.Localization;
+using Trion.Plugins.Sdk;
 
 namespace Trion.UI.Localization
 {
-    public class GlobalLocalizer
+    public class GlobalLocalizer : IGlobalLocalizer
     {
         private readonly IStringLocalizer _localizer;
 

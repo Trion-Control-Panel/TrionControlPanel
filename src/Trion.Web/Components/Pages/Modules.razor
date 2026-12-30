@@ -1,0 +1,53 @@
+@page "/modules"
+@page "/plugins"
+@page "/plugin-store"
+@* One page for modules: Installed and Browse (the store) as sub-pages of a rail, like
+   Settings, kept in ?tab=. /plugins (Installed) and /plugin-store (Browse) are the old
+   addresses, kept so existing links still work; they are rewritten to /modules?tab=. *@
+@using Trion.Web.Components.Modules
+@inject NavigationManager Nav
+
+<PageTitle>Modules</PageTitle>
+
+<PageHeader Eyebrow="Trion" Title="Modules">
+    <Actions>
+        <a class="tg-link" href="settings?tab=updates">Update settings</a>
+    </Actions>
+</PageHeader>
+
+<RailPages Label="Module pages" Items="Pages" CurrentKey="@_tab" Href="@(k => $"modules?tab={k}")">
+    @if (_tab == "browse")
+    {
+        <ModuleStore />
+    }
+    else
+    {
+        <InstalledModules OnBrowse="@(() => Nav.NavigateTo("modules?tab=browse"))" />
+    }
+</RailPages>
+
+@code {
+    private static readonly IReadOnlyList<RailPages.Page> Pages =
+    [
+        new("installed", "Installed", Icons.Material.Filled.Extension),
+        new("browse",    "Browse",    Icons.Material.Filled.Storefront),
+    ];
+
+    private string _tab = "installed";
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Trim('/').ToLowerInvariant();
+        var old  = path switch { "plugins" => "installed", "plugin-store" => "browse", _ => null };
+        if (old is not null)
+        {
+            Nav.NavigateTo($"modules?tab={old}", replace: true);
+            return;
+        }
+
+        var q = TabQuery?.ToLowerInvariant();
+        _tab = Pages.Any(p => p.Key == q) ? q! : "installed";
+    }
+}

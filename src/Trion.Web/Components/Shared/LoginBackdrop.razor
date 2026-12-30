@@ -1,0 +1,340 @@
+@* Animated scene behind the login card: a stone arch with a vortex of light in its opening (the
+   card stands in it), runes on its pillars, a dais the light pools on, mountain ranges fading
+   into haze under a clouded night sky, embers leaving the opening. Stone, mountains and smoke get
+   their texture from SVG filters (noise as relief, rough edges), so it reads as painted rather
+   than as flat shapes. All drawn here (no game artwork), animated by css/trion/login.css ("Login
+   backdrop"), coloured from the theme tokens so all five themes and both variants follow.
+
+   Layers of one 16:9 stage: back (sky's clouds, mountains, ground), the vortex (cut to the
+   opening), front (arch, dais, near rocks), and the small pulsing lights. Each textured layer is
+   an <svg data-bake> followed by a <canvas>: trionBakeBackdrop (js/trion-shell.js) draws the svg
+   into the canvas once and shows that, because a live filter is worked out again whenever
+   anything animates. Decorative. *@
+@inject IJSRuntime JS
+
+<div class="lb-scene" aria-hidden="true">
+    <div class="lb-sky"></div>
+    <div class="lb-nether"><span></span><span></span><span></span></div>
+
+    <div class="lb-stars">
+        @foreach (var s in Stars)
+        {
+            <span style="@s"></span>
+        }
+    </div>
+
+    <div class="lb-stage">
+        @* The opening's shape for the vortex (in fractions of the stage) *@
+        <svg class="lb-defs" width="0" height="0">
+            <defs>
+                <clipPath id="lb-gate" clipPathUnits="objectBoundingBox">
+                    <path transform="scale(0.000625 0.00111111)" d="@(Opening) Z" />
+                </clipPath>
+            </defs>
+        </svg>
+
+        @* 1. Back: clouds, the glow behind the arch, three mountain ranges, the ground, the dark opening *@
+        <svg class="lb-layer" data-bake viewBox="0 0 1600 900">
+            <defs>
+                <radialGradient id="lb-halo-glow">
+                    <stop offset="0%"   class="lb-stop-mid" />
+                    <stop offset="100%" class="lb-stop-edge" />
+                </radialGradient>
+                @* rough, craggy outlines *@
+                <filter id="lb-crag" x="-3%" y="-20%" width="106%" height="140%">
+                    <feTurbulence type="fractalNoise" baseFrequency="0.018 0.03" numOctaves="4" seed="21" result="warp" />
+                    <feDisplacementMap in="SourceGraphic" in2="warp" scale="26" xChannelSelector="R" yChannelSelector="G" />
+                </filter>
+                @* thin cloud: noise as transparency, filled with the accent *@
+                <filter id="lb-clouds" x="0" y="0" width="100%" height="100%">
+                    <feTurbulence type="fractalNoise" baseFrequency="0.0022 0.0058" numOctaves="4" seed="5" />
+                    <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 2.4 -1.05" result="shape" />
+                    <feFlood class="lb-flood" />
+                    <feComposite operator="in" in2="shape" />
+                </filter>
+                <linearGradient id="lb-fog-far" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" class="lb-stop-far" /><stop offset="70%" class="lb-stop-haze" /></linearGradient>
+                <linearGradient id="lb-fog-mid" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" class="lb-stop-midr" /><stop offset="75%" class="lb-stop-haze" /></linearGradient>
+                <linearGradient id="lb-fog-near" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" class="lb-stop-nearr" /><stop offset="90%" class="lb-stop-far" /></linearGradient>
+                <linearGradient id="lb-floor-shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" class="lb-stop-stone-lo" /><stop offset="100%" stop-color="black" /></linearGradient>
+            </defs>
+            <rect x="0" y="0" width="1600" height="720" class="lb-clouds" filter="url(#lb-clouds)" />
+            <circle cx="800" cy="430" r="620" class="lb-halo" />
+            <path class="lb-range-far"  filter="url(#lb-crag)" d="@Ranges[0]" />
+            <path class="lb-range-mid"  filter="url(#lb-crag)" d="@Ranges[1]" />
+            <path class="lb-range-near" filter="url(#lb-crag)" d="@Ranges[2]" />
+            <rect class="lb-floor" x="-20" y="786" width="1640" height="120" />
+            <path d="@(Inner) Z" class="lb-void" />
+        </svg>
+        <canvas class="lb-layer lb-baked"></canvas>
+
+        @* 2. The vortex: a glow, two layers of smoke turning against each other, motes drawn in.
+              It dims while the portal is closed (.lp-closed). *@
+        <div class="lb-vortex">
+            <div class="lb-vortex-glow"></div>
+            <svg class="lb-swirl" data-bake viewBox="-560 -560 1120 1120">
+                <defs>
+                    <radialGradient id="lb-fade-a-g"><stop offset="72%" stop-color="white" /><stop offset="96%" stop-color="black" /></radialGradient>
+                    <mask id="lb-fade-a"><circle r="560" fill="url(#lb-fade-a-g)" /></mask>
+                    <filter id="lb-smoke" x="-10%" y="-10%" width="120%" height="120%">
+                        <feGaussianBlur stdDeviation="7" result="soft" />
+                        <feTurbulence type="fractalNoise" baseFrequency="0.008" numOctaves="3" seed="11" result="warp" />
+                        <feDisplacementMap in="soft" in2="warp" scale="90" xChannelSelector="R" yChannelSelector="G" />
+                    </filter>
+                </defs>
+                @* faded towards its edge, so the turning square never shows a border *@
+                <g mask="url(#lb-fade-a)">
+                    <g filter="url(#lb-smoke)">
+                        @foreach (var arm in Arms)
+                        {
+                            <path d="@arm.D" class="@arm.Class" stroke-width="@F(arm.Width)" opacity="@F(arm.Opacity)" />
+                        }
+                    </g>
+                </g>
+            </svg>
+            <canvas class="lb-swirl lb-baked"></canvas>
+            <svg class="lb-swirl lb-swirl-back" data-bake viewBox="-560 -560 1120 1120">
+                <defs>
+                    <radialGradient id="lb-fade-b-g"><stop offset="72%" stop-color="white" /><stop offset="96%" stop-color="black" /></radialGradient>
+                    <mask id="lb-fade-b"><circle r="560" fill="url(#lb-fade-b-g)" /></mask>
+                    <filter id="lb-wisp" x="-10%" y="-10%" width="120%" height="120%">
+                        <feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="3" seed="4" result="warp" />
+                        <feDisplacementMap in="SourceGraphic" in2="warp" scale="60" xChannelSelector="R" yChannelSelector="G" result="bent" />
+                        <feGaussianBlur in="bent" stdDeviation="3.5" />
+                    </filter>
+                </defs>
+                @* faded towards its edge, so the turning square never shows a border *@
+                <g mask="url(#lb-fade-b)">
+                    <g filter="url(#lb-wisp)">
+                        @foreach (var arm in Arms)
+                        {
+                            <path d="@arm.D" class="lb-arm-thin" stroke-width="@F(arm.ThinWidth)" opacity="@F(arm.ThinOpacity)" />
+                        }
+                    </g>
+                </g>
+            </svg>
+            <canvas class="lb-swirl lb-swirl-back lb-baked"></canvas>
+            @foreach (var m in Motes)
+            {
+                <span class="lb-mote" style="@m"></span>
+            }
+        </div>
+
+        @* 3. Front, in stone: the arch (its inner face turned to the light, its joints carved), the
+              dais and the rocks in the near corners; then the glow along the opening's edge *@
+        <svg class="lb-layer" data-bake viewBox="0 0 1600 900">
+            <defs>
+                @* stone: the outline roughened, and noise lit from the upper left as relief *@
+                <filter id="lb-rock" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">
+                    <feTurbulence type="fractalNoise" baseFrequency="0.011 0.019" numOctaves="4" seed="7" result="warp" />
+                    <feDisplacementMap in="SourceGraphic" in2="warp" scale="6" xChannelSelector="R" yChannelSelector="G" result="shape" />
+                    <feTurbulence type="fractalNoise" baseFrequency="0.028 0.04" numOctaves="5" seed="3" result="grain" />
+                    <feDiffuseLighting in="grain" surfaceScale="2.6" diffuseConstant="1.25" lighting-color="white" result="relief">
+                        <feDistantLight azimuth="240" elevation="52" />
+                    </feDiffuseLighting>
+                    <feComposite in="relief" in2="shape" operator="in" result="reliefIn" />
+                    <feBlend in="reliefIn" in2="shape" mode="multiply" />
+                </filter>
+                <filter id="lb-blur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="9" /></filter>
+                <filter id="lb-soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
+                <linearGradient id="lb-stone-shade" gradientUnits="userSpaceOnUse" x1="0" y1="30" x2="0" y2="860">
+                    <stop offset="0%"   class="lb-stop-stone" />
+                    <stop offset="100%" class="lb-stop-stone-lo" />
+                </linearGradient>
+                @* the vortex lights the arch from inside *@
+                <radialGradient id="lb-stone-light" gradientUnits="userSpaceOnUse" cx="800" cy="470" r="470">
+                    <stop offset="60%"  class="lb-stop-lit" />
+                    <stop offset="100%" class="lb-stop-unlit" />
+                </radialGradient>
+                <linearGradient id="lb-stone-side" gradientUnits="userSpaceOnUse" x1="420" y1="0" x2="1180" y2="0">
+                    <stop offset="0%"   class="lb-stop-shade" />
+                    <stop offset="9%"   class="lb-stop-clear" />
+                    <stop offset="91%"  class="lb-stop-clear" />
+                    <stop offset="100%" class="lb-stop-shade" />
+                </linearGradient>
+                <linearGradient id="lb-reveal-shade" gradientUnits="userSpaceOnUse" x1="0" y1="110" x2="0" y2="790">
+                    <stop offset="0%"   class="lb-stop-reveal" />
+                    <stop offset="100%" class="lb-stop-reveal-lo" />
+                </linearGradient>
+                <linearGradient id="lb-front-shade" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%"   class="lb-stop-stone-lo" />
+                    <stop offset="100%" stop-color="black" />
+                </linearGradient>
+                <clipPath id="lb-gate-front"><path d="@(Opening) Z" /></clipPath>
+            </defs>
+            <path d="@Opening" class="lb-depth" filter="url(#lb-blur)" clip-path="url(#lb-gate-front)" />
+            <g filter="url(#lb-rock)">
+                <path d="@Reveal" fill-rule="evenodd" class="lb-reveal" />
+                <path d="@Ring" fill-rule="evenodd" class="lb-stone" />
+                <path d="@Ring" fill-rule="evenodd" class="lb-stone-lit" />
+                <path d="@Ring" fill-rule="evenodd" class="lb-stone-side" />
+                <path class="lb-stone" d="M408,388 H512 V410 H408 Z M1088,388 H1192 V410 H1088 Z M404,742 H516 V790 H404 Z M1084,742 H1196 V790 H1084 Z" />
+                <path class="lb-seam" d="@Seams[0] M408,410 H512 M1088,410 H1192 M404,742 H516 M1084,742 H1196" />
+                <path class="lb-seam-light" d="@Seams[1]" />
+                <polygon class="lb-dais" points="390,768 1210,768 1236,790 364,790" />
+                <polygon class="lb-dais-front" points="364,790 1236,790 1236,802 364,802" />
+                <polygon class="lb-dais" points="300,802 1300,802 1350,838 250,838" />
+                <polygon class="lb-dais-front" points="250,838 1350,838 1350,856 250,856" />
+                <path class="lb-front" d="M-20,910 V690 L40,676 L95,712 L150,720 L205,768 L262,790 L300,842 L360,872 L390,910 Z" />
+                <path class="lb-front" d="M1620,910 V690 L1560,676 L1505,712 L1450,720 L1395,768 L1338,790 L1300,842 L1240,872 L1210,910 Z" />
+            </g>
+            <path class="lb-rim-glow" d="@Opening" filter="url(#lb-blur)" />
+            <path class="lb-rim" d="@Opening" filter="url(#lb-soft)" />
+            <path class="lb-gem-seat" d="M800,36 L826,68 L800,100 L774,68 Z" />
+        </svg>
+        <canvas class="lb-layer lb-baked"></canvas>
+
+        @* 4. The small lights that pulse (and ignite in the intro): the pool on the dais, the gem, the runes *@
+        <svg class="lb-layer" viewBox="0 0 1600 900">
+            <defs>
+                <radialGradient id="lb-pool-glow">
+                    <stop offset="0%"   class="lb-stop-near" />
+                    <stop offset="45%"  class="lb-stop-mid" />
+                    <stop offset="100%" class="lb-stop-edge" />
+                </radialGradient>
+                <path id="lb-g0" d="M0,-9 V9 M0,-9 L6,-3 M0,-1 L6,5" />
+                <path id="lb-g1" d="M-4,-9 V9 M-4,-9 L4,-1 L-4,6" />
+                <path id="lb-g2" d="M0,-9 V9 M-6,-3 L0,3 L6,-3" />
+                <path id="lb-g3" d="M-6,-9 L6,9 M6,-9 L-6,9" />
+                <path id="lb-g4" d="M0,-9 L6,0 L0,9 L-6,0 Z" />
+            </defs>
+            <ellipse class="lb-pool" cx="800" cy="806" rx="430" ry="40" />
+            <path class="lb-gem" d="M800,50 L814,68 L800,86 L786,68 Z" />
+            @for (var i = 0; i < 5; i++)
+            {
+                <use href="#lb-g@(i)" class="lb-glyph" x="460" y="@(470 + i * 65)" style="--delay:-@F(i * 0.7)s;--ignite:@F((4 - i) * 0.14)s" />
+                <use href="#lb-g@((i + 2) % 5)" class="lb-glyph" x="1140" y="@(470 + i * 65)" style="--delay:-@F(i * 0.7 + 1.5)s;--ignite:@F((4 - i) * 0.14)s" />
+            }
+        </svg>
+    </div>
+
+    <div class="lb-embers">
+        @foreach (var e in Embers)
+        {
+            <span style="@e"></span>
+        }
+    </div>
+    <div class="lb-mist"></div>
+    <div class="lb-vignette"></div>
+</div>
+
+@code {
+    private sealed record Arm(string D, string Class, double Width, double Opacity, double ThinWidth, double ThinOpacity);
+
+    // The drawing is 1600x900 and the card stands at its centre. Outer: the arch's outer edge;
+    // Inner: its front inner edge; Opening: its back inner edge, which the vortex is cut to (the
+    // band between Inner and Opening is the arch's inner face).
+    private const string Outer   = "M420,790 L420,400 C420,205 610,85 800,30 C990,85 1180,205 1180,400 L1180,790";
+    private const string Inner   = "M500,790 L500,400 C500,250 640,150 800,105 C960,150 1100,250 1100,400 L1100,790";
+    private const string Opening = "M518,790 L518,402 C518,264 652,170 800,126 C948,170 1082,264 1082,402 L1082,790";
+    private const string Ring    = Outer + " Z " + Inner + " Z";
+    private const string Reveal  = Inner + " Z " + Opening + " Z";
+
+    // Everything is computed once from fixed numbers: the same scene on every render, so prerender
+    // and the live circuit match
+    private static readonly string[] Stars  = MakeStars();
+    private static readonly string[] Embers = MakeEmbers();
+    private static readonly Arm[]    Arms   = MakeArms();
+    private static readonly string[] Motes  = MakeMotes();
+    private static readonly string[] Seams  = MakeSeams();
+    private static readonly string[] Ranges = [MakeRange(650, 190, 31), MakeRange(715, 150, 47), MakeRange(775, 100, 59)];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try { await JS.InvokeVoidAsync("trionBakeBackdrop"); }
+        catch (Exception) { /* the live drawing stays: slower, the same picture */ }
+    }
+
+    /// <summary>A number for markup: a dot as the decimal separator on every system.</summary>
+    private static string F(double value) => value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    // A repeatable pseudo-random number in [0, 1) for item i, property k
+    private static double H(int i, int k)
+    {
+        var v = Math.Sin(i * 12.9898 + k * 78.233) * 43758.5453;
+        return v - Math.Floor(v);
+    }
+
+    private static string[] MakeStars() => [.. Enumerable.Range(0, 110).Select(i =>
+        $"--x:{F(H(i, 11) * 100)}%;--y:{F(H(i, 12) * 62)}%;--size:{F(0.8 + H(i, 13) * 1.6)}px;--o:{F(.25 + H(i, 14) * .6)};--dur:{F(3 + H(i, 15) * 6)}s;--delay:-{F(H(i, 16) * 8)}s")];
+
+    // Embers start around the opening's foot and drift up
+    private static string[] MakeEmbers() => [.. Enumerable.Range(0, 26).Select(i =>
+        $"--x:{F(30 + H(i, 41) * 40)}%;--y:{F(6 + H(i, 42) * 30)}%;--size:{F(1.5 + H(i, 43) * 2.5)}px;--o:{F(.4 + H(i, 44) * .5)};--dur:{F(7 + H(i, 45) * 9)}s;--delay:-{F(H(i, 46) * 16)}s;--drift:{F((H(i, 47) - .5) * 120)}px")];
+
+    // Spiral arms around 0,0, of uneven width and brightness in three colours; they open up towards
+    // the edge (r grows faster than the angle), which reads as a vortex, not as rings. The filters
+    // turn them into smoke.
+    private static Arm[] MakeArms()
+    {
+        const int count = 18;
+        string[] classes = ["lb-arm", "lb-arm lb-arm-alt", "lb-arm lb-arm-light"];
+        return [.. Enumerable.Range(0, count).Select(a =>
+        {
+            var start  = a * 2 * Math.PI / count + H(a, 1) * 0.5;
+            var turns  = 1.5 + H(a, 2) * 0.6;
+            var points = Enumerable.Range(0, 60).Select(i =>
+            {
+                var t     = i / 59.0;
+                var angle = start + t * turns * Math.PI;
+                var r     = 8 + Math.Pow(t, 1.45) * 500;
+                return $"{F(r * Math.Cos(angle))},{F(r * Math.Sin(angle))}";
+            });
+            return new Arm("M" + string.Join(" L", points), classes[a % 3],
+                           3 + H(a, 3) * 22, .22 + H(a, 4) * .36, 2 + H(a, 5) * 3, .12 + H(a, 6) * .26);
+        })];
+    }
+
+    // Motes drawn into the vortex, starting near the opening's edge (positions in drawing units)
+    private static string[] MakeMotes() => [.. Enumerable.Range(0, 34).Select(i =>
+    {
+        var angle = H(i, 21) * 2 * Math.PI;
+        var r     = 210 + H(i, 22) * 130;
+        var x     = (int)Math.Round(800 + r * Math.Cos(angle));
+        var y     = (int)Math.Round(455 + r * Math.Sin(angle) * 1.25);
+        return $"--mx:{x};--my:{y};--ms:{F(2 + H(i, 23) * 4.4)};--dur:{F(4 + H(i, 24) * 5)}s;--delay:-{F(H(i, 25) * 9)}s;--dx:calc({800 - x} * var(--u));--dy:calc({455 - y} * var(--u))";
+    })];
+
+    // The joints between the arch's stones: level on the pillars, fanned around the arch. [0] the
+    // dark cut, [1] a light line just under it (the lower stone's lit edge).
+    private static string[] MakeSeams()
+    {
+        var cuts   = new List<string>();
+        var lights = new List<string>();
+        foreach (var y in new[] { 440, 525, 610, 695 })
+        {
+            cuts.Add($"M420,{y} H500 M1100,{y} H1180");
+            lights.Add($"M420,{F(y + 2.5)} H500 M1100,{F(y + 2.5)} H1180");
+        }
+        for (var k = 1; k < 8; k++)
+        {
+            var t = k / 8.0;
+            var (ix, iy) = Bezier(t, (500, 400), (500, 250), (640, 150), (800, 105));
+            var (ox, oy) = Bezier(t, (420, 400), (420, 205), (610, 85), (800, 30));
+            cuts.Add($"M{F(ix)},{F(iy)} L{F(ox)},{F(oy)} M{F(1600 - ix)},{F(iy)} L{F(1600 - ox)},{F(oy)}");
+            lights.Add($"M{F(ix + 2)},{F(iy + 2)} L{F(ox + 2)},{F(oy + 2)} M{F(1598 - ix)},{F(iy + 2)} L{F(1598 - ox)},{F(oy + 2)}");
+        }
+        return [string.Join(" ", cuts), string.Join(" ", lights)];
+    }
+
+    private static (double X, double Y) Bezier(double t, (double X, double Y) a, (double X, double Y) b, (double X, double Y) c, (double X, double Y) d)
+    {
+        double u = 1 - t, w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
+        return (w0 * a.X + w1 * b.X + w2 * c.X + w3 * d.X, w0 * a.Y + w1 * b.Y + w2 * c.Y + w3 * d.Y);
+    }
+
+    // A mountain range as layered waves of three sizes; the filter makes its outline craggy
+    private static string MakeRange(int baseline, int height, int seed)
+    {
+        double p1 = H(seed, 1) * 6.283, p2 = H(seed, 2) * 6.283, p3 = H(seed, 3) * 6.283;
+        var path = new System.Text.StringBuilder($"M-20,900 V{baseline}");
+        for (var x = -20; x <= 1620; x += 10)
+        {
+            var n = .55 * (1 - Math.Abs(Math.Sin(x * .0037 + p1)))
+                  + .3  * (1 - Math.Abs(Math.Sin(x * .0113 + p2)))
+                  + .15 * (1 - Math.Abs(Math.Sin(x * .0291 + p3)));
+            path.Append($" L{x},{F(baseline - height * n)}");
+        }
+        return path.Append(" V900 Z").ToString();
+    }
+}

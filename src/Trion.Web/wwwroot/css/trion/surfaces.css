@@ -1,0 +1,218 @@
+/* ==========================================================================
+   Tablet surfaces: the login tablet's look (stone, bevels, corner
+   brackets) on the app's cards, dialogs and panels, and the scrollbars. Only backgrounds,
+   borders and shadows; loaded last so it dresses everything above.
+   ========================================================================== */
+
+/* ==========================================================================
+   Tablet surfaces: the login tablet's look on the app's cards and dialogs.
+   Only backgrounds, borders and shadows: every transition and animation
+   (buttons, the nav and sub-page morphs) stays as it is. Hover keeps working
+   because it changes background-color only, under these layers.
+   ========================================================================== */
+:root {
+    --tab-bracket: color-mix(in srgb, var(--accent) 60%, transparent);
+    --tab-metal:   color-mix(in srgb, var(--accent) 70%, white);   /* the login's --lt-metal */
+    /* The login tablet's corner bracket (.lt-corner) at all four corners, as a mask */
+    --tab-corners: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 36 36%22%3E%3Cg transform=%22rotate(0 18 18)%22 fill=%22none%22 stroke=%22black%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3,33 V10 L10,3 H33%22 stroke-width=%222.5%22/%3E%3Cpath d=%22M9,28 V13 L13,9 H28%22 stroke-width=%221%22 opacity=%22.55%22/%3E%3Cpath d=%22M3,10 L10,3 L13,6 L6,13 Z%22 fill=%22black%22 stroke=%22none%22/%3E%3C/g%3E%3C/svg%3E") top left / 24px 24px no-repeat, url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 36 36%22%3E%3Cg transform=%22rotate(90 18 18)%22 fill=%22none%22 stroke=%22black%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3,33 V10 L10,3 H33%22 stroke-width=%222.5%22/%3E%3Cpath d=%22M9,28 V13 L13,9 H28%22 stroke-width=%221%22 opacity=%22.55%22/%3E%3Cpath d=%22M3,10 L10,3 L13,6 L6,13 Z%22 fill=%22black%22 stroke=%22none%22/%3E%3C/g%3E%3C/svg%3E") top right / 24px 24px no-repeat, url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 36 36%22%3E%3Cg transform=%22rotate(180 18 18)%22 fill=%22none%22 stroke=%22black%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3,33 V10 L10,3 H33%22 stroke-width=%222.5%22/%3E%3Cpath d=%22M9,28 V13 L13,9 H28%22 stroke-width=%221%22 opacity=%22.55%22/%3E%3Cpath d=%22M3,10 L10,3 L13,6 L6,13 Z%22 fill=%22black%22 stroke=%22none%22/%3E%3C/g%3E%3C/svg%3E") bottom right / 24px 24px no-repeat, url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 36 36%22%3E%3Cg transform=%22rotate(270 18 18)%22 fill=%22none%22 stroke=%22black%22 stroke-linejoin=%22round%22%3E%3Cpath d=%22M3,33 V10 L10,3 H33%22 stroke-width=%222.5%22/%3E%3Cpath d=%22M9,28 V13 L13,9 H28%22 stroke-width=%221%22 opacity=%22.55%22/%3E%3Cpath d=%22M3,10 L10,3 L13,6 L6,13 Z%22 fill=%22black%22 stroke=%22none%22/%3E%3C/g%3E%3C/svg%3E") bottom left / 24px 24px no-repeat;
+    /* Panels (nav rail, header, Settings/Modules rail): a stone slab like the cards; the
+       side panels' script reads these for the outlines it draws */
+    --panel-radius:      6px;
+    --panel-item-radius: 5px;
+    --tab-edge:    color-mix(in srgb, var(--accent) 22%, var(--border));
+    /* Small metal corner brackets, 6px in from each corner */
+    --tab-brackets:
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) top 6px left 6px / 14px 1.5px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) top 6px left 6px / 1.5px 14px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) top 6px right 6px / 14px 1.5px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) top 6px right 6px / 1.5px 14px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) bottom 6px left 6px / 14px 1.5px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) bottom 6px left 6px / 1.5px 14px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) bottom 6px right 6px / 14px 1.5px no-repeat,
+        linear-gradient(var(--tab-bracket), var(--tab-bracket)) bottom 6px right 6px / 1.5px 14px no-repeat;
+    /* Portal light from above, and the stone's fine grain */
+    --tab-glow:  radial-gradient(120% 55% at 50% 0%, rgb(255 255 255 / .03), transparent 70%);
+    --tab-grain: repeating-linear-gradient(115deg, color-mix(in srgb, var(--text-primary) 2%, transparent) 0 1px, transparent 1px 6px);
+    --tab-depth: inset 0 1px 0 color-mix(in srgb, white 6%, transparent), inset 0 0 36px rgb(0 0 0 / .28);
+    /* the tablet's double frame: a dark stone band, then a thin accent line */
+    --tab-frame: 0 0 0 3px color-mix(in srgb, black 25%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 16%, transparent);
+}
+:root[data-theme="light"] {
+    --tab-bracket: color-mix(in srgb, var(--accent) 70%, transparent);
+    --tab-metal:   var(--accent);
+    --tab-depth:   inset 0 1px 0 rgb(255 255 255 / .8), inset 0 0 30px color-mix(in srgb, var(--text-primary) 5%, transparent);
+    --tab-frame:   0 0 0 3px color-mix(in srgb, var(--text-primary) 8%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* Cards: module cards, settings cards, MudBlazor cards */
+.trion-card,
+.tg-set-card,
+.mud-card {
+    position: relative;
+    overflow: visible;                 /* the brackets sit over the corners, outside */
+    border-radius: 4px !important;     /* a stone slab: the brackets make the corners */
+    background: var(--tab-glow), var(--tab-grain), var(--bg-card);
+    border-color: var(--tab-edge);
+    box-shadow: var(--tab-frame), var(--tab-depth);
+}
+
+/* The login tablet's metal corner brackets (the same shape as .lt-corner), over each corner */
+.trion-card::after,
+.tg-set-card::after,
+.mud-card::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    z-index: 2;
+    pointer-events: none;
+    background: var(--tab-metal);
+    -webkit-mask: var(--tab-corners);
+            mask: var(--tab-corners);
+}
+.trion-card:hover { background-color: var(--bg-hover); }
+
+/* Other content papers: the grain and glow, no brackets (they are often nested) */
+.mud-paper:not(.mud-popover):not(.mud-dialog):not(.mud-snackbar):not(.mud-appbar):not(.mud-drawer):not(.mud-card) {
+    background-image: var(--tab-glow), var(--tab-grain);
+}
+
+/* Dialogs: a glass tablet */
+.mud-dialog {
+    background: var(--tab-brackets), var(--tab-glow), var(--glass-solid);
+    border-color: var(--tab-edge);
+    box-shadow: var(--glass-shadow), 0 0 60px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Icon badges: beveled like the login's Sign In plate */
+.tg-set-card-icon,
+.trion-icon-badge {
+    border-radius: 0;
+    clip-path: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px),
+                       calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
+    background-image: linear-gradient(180deg, color-mix(in srgb, white 10%, transparent), transparent 60%);
+}
+
+/* Fields: cut into the stone, glowing when focused (as on the login) */
+.mud-input.mud-input-outlined { box-shadow: inset 0 2px 5px rgb(0 0 0 / .3); }
+:root[data-theme="light"] .mud-input.mud-input-outlined { box-shadow: inset 0 2px 4px color-mix(in srgb, var(--text-primary) 8%, transparent); }
+.mud-input.mud-input-outlined.mud-focused .mud-input-outlined-border {
+    box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* Side panels (the nav rail and the Settings/Modules rail, drawn by trionNav / trionMorph):
+   the tablet's grain and portal glow on their glass, and an accent rim */
+.tg-nav-fill,
+.tg-morph-fill {
+    background-image: var(--tab-glow), var(--tab-grain);
+}
+.tg-nav-rim,
+.tg-morph-rim {
+    stroke: color-mix(in srgb, var(--accent) 30%, var(--glass-rim));
+}
+
+/* Panels: the cards' stone-slab look. The nav rail, the header and the Settings/Modules rail
+   and page get the login tablet's corner brackets; their glass, rims and every motion stay. */
+.trion-nav-item,
+.tg-pages-item { border-radius: var(--panel-item-radius); }
+.tg-account-card { border-radius: calc(var(--panel-item-radius) + 3px); }
+
+.tg-header,
+.tg-footer { box-shadow: var(--tab-frame), var(--glass-shadow); }
+
+.tg-nav::after,
+.tg-header::after,
+.tg-footer::after,
+.tg-pages-rail::after,
+.tg-pages-page::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    z-index: 2;
+    pointer-events: none;
+    background: var(--tab-metal);
+    -webkit-mask: var(--tab-corners);
+            mask: var(--tab-corners);
+}
+/* The open page's brackets wait for its shape: they fade in with the content */
+.tg-pages.is-morph .tg-pages-page::after { opacity: 0; transition: opacity var(--duration) var(--ease-out); }
+.tg-pages.is-morph .tg-pages-page:has(.tg-pages-inner.is-revealed)::after { opacity: 1; }
+
+/* Light theme fine-tuning */
+:root[data-theme="light"] .lt-title {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 65%, black) 10%, var(--accent) 95%);
+    -webkit-background-clip: text;
+            background-clip: text;
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 25%, transparent));
+}
+:root[data-theme="light"] .lt-tablet { --lt-stone: #FAFBFC; }
+/* App surfaces: a neutral stone page with clean white slabs on it */
+:root[data-theme="light"] {
+    --tab-edge: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+:root[data-theme="light"] .trion-card,
+:root[data-theme="light"] .tg-set-card,
+:root[data-theme="light"] .mud-card {
+    background-color: #FFFFFF;
+}
+:root[data-theme="light"] .trion-card:hover { background-color: #F6F7F9; }
+
+/* Panel controls inside the rail: the panels' corners instead of round pills */
+.tg-nav .tg-icon-btn,
+.tg-nav .tg-pill-group { border-radius: var(--panel-item-radius); }
+
+/* Scrollbars: a metal bar sliding in an engraved groove, like the tablet's fittings.
+   Chromium (Edge, Chrome, the Trion window's WebView2) draws the ::-webkit-scrollbar parts;
+   it ignores them on any element that sets scrollbar-width/-color, so those are only given
+   to browsers without the pseudo-elements (Firefox). */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-corner,
+::-webkit-scrollbar-button { width: 0; height: 0; display: none; background: transparent; }
+::-webkit-scrollbar-track:vertical {
+    background: linear-gradient(90deg, transparent 5px, var(--tab-edge) 5px 7px, transparent 7px);
+}
+::-webkit-scrollbar-track:horizontal {
+    background: linear-gradient(180deg, transparent 5px, var(--tab-edge) 5px 7px, transparent 7px);
+}
+::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 2px;
+    background-clip: padding-box;
+    background-color: color-mix(in srgb, var(--accent) 55%, var(--bg-card));
+    min-height: 40px;
+}
+::-webkit-scrollbar-thumb:vertical {
+    background-image: linear-gradient(90deg, rgba(255,255,255,.28), transparent 45%, rgba(0,0,0,.22));
+}
+::-webkit-scrollbar-thumb:horizontal {
+    background-image: linear-gradient(180deg, rgba(255,255,255,.28), transparent 45%, rgba(0,0,0,.22));
+}
+::-webkit-scrollbar-thumb:hover  { background-color: color-mix(in srgb, var(--accent) 80%, var(--bg-card)); }
+::-webkit-scrollbar-thumb:active { background-color: var(--tab-metal); }
+:root[data-theme="light"] ::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--accent) 60%, #FFFFFF); }
+:root[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background-color: var(--accent); }
+
+/* The side panel and the bottom bar: a slimmer bar */
+.tg-nav-scroll::-webkit-scrollbar,
+.tg-footer-panel::-webkit-scrollbar { width: 8px; height: 8px; }
+.tg-nav-scroll::-webkit-scrollbar-track:vertical { background: linear-gradient(90deg, transparent 3.5px, var(--tab-edge) 3.5px 4.5px, transparent 4.5px); }
+.tg-footer-panel::-webkit-scrollbar-track:horizontal { background: linear-gradient(180deg, transparent 3.5px, var(--tab-edge) 3.5px 4.5px, transparent 4.5px); }
+.tg-nav-scroll::-webkit-scrollbar-thumb,
+.tg-footer-panel::-webkit-scrollbar-thumb { border-width: 2px; }
+
+@supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-color: color-mix(in srgb, var(--accent) 55%, var(--bg-card)) transparent; }
+    .tg-nav-scroll, .tg-footer-panel { scrollbar-width: thin; }
+}
+
+/* The login tablet's corner brackets on the slabs above */
+.tg-toppanel::after,
+.tg-sidepanel-card::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    z-index: 2;
+    pointer-events: none;
+    background: var(--tab-metal);
+    -webkit-mask: var(--tab-corners);
+            mask: var(--tab-corners);
+}

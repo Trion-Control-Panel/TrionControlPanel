@@ -1,18 +1,36 @@
 @page "/setup"
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
 @layout BlankLayout
 @rendermode InteractiveServer
 
 @using Trion.Core.Setup
+@using Trion.Core.Plugins
+@using Trion.Core.Auth
+@using Trion.Plugins.Sdk.Infrastructure
 
-@inject SetupService      Setup
-@inject NavigationManager Nav
+@inject SetupService           Setup
+@inject PhoenixIdentityService PhoenixIdentity
+@inject Trion.Web.Services.PluginStoreService PluginStore
+@inject PluginInstaller        Installer
+@inject NavigationManager      Nav
+@inject Trion.Plugins.Sdk.Infrastructure.IInfrastructureServices Infra
+@inject Trion.Core.Abstractions.Settings.ISettingsRepository     Settings
+@inject Trion.Core.Agent.IAgentClient                            Agent
+@inject Trion.Core.Infrastructure.IInfraSettings                 InfraSettings
+@inject IJSRuntime                                               JS
+@inject IServiceProvider                                         Services
+@inject Trion.Web.Services.TrionWebRestarter                     Restarter
+@implements IDisposable
 
-<PageTitle>Trion -- Setup</PageTitle>
+<PageTitle>Trion – Setup</PageTitle>
 
+@* Nothing of the wizard exists once setup is done: no markup, so no handler a visitor could call. *@
+@if (_open)
+{
 <div class="login-bg">
     <div class="login-glow"></div>
 
-    <div class="login-card trion-card" style="max-width:540px;">
+    <div class="login-card trion-card tg-glass" style="max-width:560px;">
         <div class="trion-card-accent" style="width:100%;height:4px;border-radius:10px 10px 0 0;flex-shrink:0;"></div>
         <div class="trion-card-body" style="padding:32px 40px 40px;">
 
@@ -31,7 +49,7 @@
 
             <!-- Step indicators -->
             <div class="d-flex justify-center align-center mb-5" style="gap:8px;">
-                @for (int i = 0; i < 4; i++)
+                @for (int i = 1; i < 5; i++)
                 {
                     int idx     = i;
                     bool active = idx == _step;
@@ -43,19 +61,19 @@
                         <div style="width:28px;height:28px;border-radius:50%;background:@bg;
                                     display:flex;align-items:center;justify-content:center;
                                     font-size:0.75rem;font-weight:700;
-                                    color:@(active||done ? "#fff" : "var(--mud-palette-text-secondary)");">
+                                    color:@(done ? "var(--mud-palette-success-text)" : active ? "var(--mud-palette-primary-text)" : "var(--mud-palette-text-secondary)");">
                             @if (done)
                             {
                                 <MudIcon Icon="@Icons.Material.Filled.Check" Style="font-size:14px;" />
                             }
                             else
                             {
-                                @(idx + 1)
+                                @idx
                             }
                         </div>
-                        @if (idx < 3)
+                        @if (idx < 4)
                         {
-                            <div style="width:36px;height:2px;
+                            <div style="width:30px;height:2px;
                                         background:@(done ? "var(--mud-palette-success)" : "var(--mud-palette-lines-inputs)");">
                             </div>
                         }
@@ -69,47 +87,136 @@
                 <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_globalError</MudAlert>
             }
 
-            <!-- -- Step 0: Welcome ----------------------------------------- -->
-            @if (_step == 0)
+            <!-- -- Before step 1: an old Trion Desktop to take over -------- -->
+            @if (_step == 0 && _takeover is { } plan)
             {
-                <MudText Typo="Typo.h6" Class="mb-3" Style="font-weight:700;">Welcome</MudText>
+                <MudText Typo="Typo.h6" Class="mb-1" Style="font-weight:700;">Trion Desktop found</MudText>
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
-                    This wizard will guide you through setting up the Trion Control Panel.
-                    You will choose a settings database and create the owner account used to sign in.
+                    Trion Desktop is installed in <b>@plan.Directory</b>. Trion Control Panel replaces it and can take over
+                    what it had. Ticked items are moved into Trion's folder; what you untick stays where it is.
+                    Programs still running from the old folder are stopped first.
                 </MudText>
-                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-6">
-                    This only runs once. You can always reconfigure later from the panel settings.
-                </MudText>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary"
-                           FullWidth="true" Size="Size.Large"
-                           OnClick="() => _step = 1"
-                           StartIcon="@Icons.Material.Filled.ArrowForward">
-                    Get Started
-                </MudButton>
+
+                @if (plan.MySql is { } mysql)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_takeMySql" Disabled="@(!mysql.Usable || _takingOver)" Color="Color.Primary" Dense="true">
+                        <b>MySQL with the repacks' databases</b> – game accounts and characters
+                        @if (!mysql.Usable) { <MudText Typo="Typo.caption" Color="Color.Secondary">@mysql.Why</MudText> }
+                    </MudCheckBox>
+                }
+                @foreach (var r in plan.Repacks)
+                {
+                    var slug = r.Slug;
+                    <MudCheckBox T="bool" Value="@_takeRepacks.Contains(slug)" ValueChanged="@(v => ToggleRepack(slug, v))"
+                                 Disabled="@(!r.Usable || _takingOver)" Color="Color.Primary" Dense="true">
+                        <b>Repack @DesktopTakeover.Title(slug)</b>@(r.Version.Length > 0 ? $" {r.Version}" : "")@(r.Enabled ? " – the one it ran" : "")
+                        @if (!r.Usable) { <MudText Typo="Typo.caption" Color="Color.Secondary">@r.Why</MudText> }
+                    </MudCheckBox>
+                }
+                @if (plan.GameData.Count > 0)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_takeGameData" Disabled="@(!plan.GameData.Any(g => g.Usable) || _takingOver)" Color="Color.Primary" Dense="true">
+                        <b>Extracted game data</b> – @string.Join(", ", plan.GameData.Select(g => $"{g.Core} ({g.Expansion})")), so nothing is extracted again
+                    </MudCheckBox>
+                }
+                @if (plan.GameClients.Count > 0)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_takeClients" Disabled="_takingOver" Color="Color.Primary" Dense="true">
+                        <b>WoW client folders</b> – @string.Join(", ", plan.GameClients.Select(c => $"{c.Key}: {c.Value}"))
+                    </MudCheckBox>
+                }
+                @if (plan.Ddns is { } ddns)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_takeDdns" Disabled="_takingOver" Color="Color.Primary" Dense="true">
+                        <b>DDNS</b> – @ddns.Service, @ddns.Hostname
+                    </MudCheckBox>
+                }
+                @if (plan.Website is { } site)
+                {
+                    <MudCheckBox T="bool" @bind-Value="_takeWebsite" Disabled="_takingOver" Color="Color.Primary" Dense="true">
+                        <b>Website files</b> – @site.Files.ToString("N0") files, copied
+                    </MudCheckBox>
+                }
+
+                @if (_takeoverError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_takeoverError</MudAlert>
+                }
+                @if (_takingOver)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-3 mb-1" />
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@_takeoverMessage</MudText>
+                }
+
+                <div class="d-flex justify-space-between mt-6">
+                    <MudButton Variant="Variant.Text" OnClick="SkipTakeover" Disabled="_takingOver">Start fresh</MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Filled.ArrowForward"
+                               OnClick="TakeOverAsync" Disabled="_takingOver">Take over and continue</MudButton>
+                </div>
             }
 
             <!-- -- Step 1: Storage ---------------------------------------- -->
-            @if (_step == 1)
+            @if (_step == 1 && _rootPassword is not null)
             {
-                <MudText Typo="Typo.h6" Class="mb-1" Style="font-weight:700;">Settings Storage</MudText>
+                <MudText Typo="Typo.h6" Class="mb-1" Style="font-weight:700;">MySQL root password</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                    MySQL is installed and secured with this password for its administrator, <b>root</b>. It is shown
+                    only now: save it somewhere safe (a password manager). Trion keeps its own copy to create the
+                    repacks' databases.
+                </MudText>
+                <div class="tg-secret-box mb-3">
+                    <code>@_rootPassword</code>
+                    <MudIconButton Icon="@Icons.Material.Filled.ContentCopy" Size="Size.Small" aria-label="Copy password"
+                                   OnClick="CopyRootPasswordAsync" />
+                </div>
+                <MudCheckBox T="bool" @bind-Value="_rootSaved" Color="Color.Primary">I have saved the password</MudCheckBox>
+                <div class="d-flex justify-end mt-4">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" EndIcon="@Icons.Material.Filled.ArrowForward"
+                               Disabled="@(!_rootSaved)" OnClick="LeaveRootPassword">Next</MudButton>
+                </div>
+            }
+            else if (_step == 1)
+            {
+                <MudText Typo="Typo.h6" Class="mb-1" Style="font-weight:700;">Database</MudText>
                 <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
-                    Choose where Trion stores its configuration. SQLite is recommended for single-machine setups.
+                    Trion keeps its settings in MySQL, the same database server your repacks use. Install it now,
+                    or connect Trion to a MySQL or MariaDB server you already have.
                 </MudText>
 
-                <MudRadioGroup @bind-Value="_dbChoice" Class="mb-4">
-                    <MudRadio Value="@("sqlite")" Color="Color.Primary">
-                        <MudText><b>SQLite</b> -- embedded, no extra software needed</MudText>
+                <MudRadioGroup @bind-Value="_dbChoice" Class="mb-4" Disabled="_preparing">
+                    <MudRadio Value="@("managed")" Color="Color.Primary">
+                        @if (ExistingDatabase() is { } existingDb)
+                        {
+                            <MudText><b>Use the @existingDb.Name already installed</b> – recommended; Trion adds its own database and login</MudText>
+                        }
+                        else
+                        {
+                            <MudText><b>Install MySQL</b> – recommended; Trion installs, secures and runs it</MudText>
+                        }
                     </MudRadio>
                     <MudRadio Value="@("mysql")" Color="Color.Primary">
-                        <MudText><b>MySQL / MariaDB</b> -- for multi-instance or production use</MudText>
+                        <MudText><b>Use an external MySQL or MariaDB server</b> – enter its connection</MudText>
                     </MudRadio>
                 </MudRadioGroup>
+
+                @if (_dbChoice == "managed")
+                {
+                    <MudAlert Severity="@(_managedError is null ? Severity.Info : Severity.Error)" Dense="true" Class="mb-3">
+                        @(_managedError ?? ManagedStatusText())
+                    </MudAlert>
+                    @if (_preparing)
+                    {
+                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mb-1" />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@_prepareMessage</MudText>
+                    }
+                }
 
                 @if (_dbChoice == "mysql")
                 {
                     <MudTextField @bind-Value="_mysqlConn"
                                   Label="MySQL Connection String"
                                   Placeholder="Server=localhost;Database=trion;Uid=root;Pwd=secret;"
+                                  HelperText="Without Database=, Trion uses a database named trion and creates it when it is missing."
                                   Variant="Variant.Outlined"
                                   Class="mb-3" FullWidth="true" />
 
@@ -136,13 +243,11 @@
                     </div>
                 }
 
-                <div class="d-flex justify-space-between mt-6">
-                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack"
-                               OnClick="() => _step = 0">Back</MudButton>
+                <div class="d-flex justify-end mt-6">
                     <MudButton Variant="Variant.Filled" Color="Color.Primary"
                                EndIcon="@Icons.Material.Filled.ArrowForward"
                                OnClick="AdvanceFromStorage"
-                               Disabled="@(_dbChoice == "mysql" && _mysqlOk != true)">
+                               Disabled="@(_preparing || (_dbChoice == "mysql" && _mysqlOk != true))">
                         Next
                     </MudButton>
                 </div>
@@ -158,10 +263,10 @@
 
                 <MudRadioGroup @bind-Value="_accountChoice" Class="mb-4">
                     <MudRadio Value="@("local")" Color="Color.Primary">
-                        <MudText><b>Local account</b> -- create a new panel-only account</MudText>
+                        <MudText><b>Local account</b> – create a new panel-only account</MudText>
                     </MudRadio>
                     <MudRadio Value="@("phoenix_api")" Color="Color.Primary">
-                        <MudText><b>Phoenix account</b> -- sign in with your flying-phoenix.dev account</MudText>
+                        <MudText><b>Phoenix account</b> – sign in with your Phoenix account</MudText>
                     </MudRadio>
                 </MudRadioGroup>
 
@@ -199,6 +304,11 @@
                                   AdornmentIcon="@_pwIcon"
                                   OnAdornmentClick="TogglePw"
                                   Class="mb-3" FullWidth="true" />
+
+                    @if (_challengeFor == "account")
+                    {
+                        <TwoFactorCodeField Type="@_challengeType" @bind-Code="_twoFactorCode" />
+                    }
                 }
 
                 @if (!string.IsNullOrEmpty(_accountError))
@@ -208,7 +318,7 @@
 
                 <div class="d-flex justify-space-between mt-6">
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack"
-                               OnClick="() => _step = 1" Disabled="_testing">Back</MudButton>
+                               OnClick="() => _step = 1" Disabled="@(_testing || _managedReady)">Back</MudButton>
                     <MudButton Variant="Variant.Filled" Color="Color.Primary"
                                EndIcon="@Icons.Material.Filled.ArrowForward"
                                OnClick="AdvanceFromAccountAsync"
@@ -222,8 +332,134 @@
                 </div>
             }
 
-            <!-- -- Step 3: Finish ------------------------------------------ -->
-            @if (_step == 3 && !_setupDone)
+            <!-- -- Step 3: Plugins ------------------------------------------ -->
+            @if (_step == 3)
+            {
+                <MudText Typo="Typo.h6" Class="mb-1" Style="font-weight:700;">Plugins</MudText>
+                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+                    Trion Control Panel is built from modules. The Dashboard, Server Control and Community
+                    come with every install; pick any others you want now, or add them later from Modules.
+                </MudText>
+
+                @if (_accountChoice == "local" && !_identityResolved)
+                {
+                    <MudText Typo="Typo.body2" Class="mb-3">
+                        Sign in with a free Phoenix account for every module, or continue as a guest for the
+                        modules open to guests. Either way Trion downloads its core modules from Phoenix.
+                    </MudText>
+
+                    <MudRadioGroup @bind-Value="_identityChoice" Class="mb-3">
+                        <MudRadio Value="@("phoenix")" Color="Color.Primary">Phoenix account</MudRadio>
+                        <MudRadio Value="@("guest")"   Color="Color.Primary">Continue as guest</MudRadio>
+                    </MudRadioGroup>
+
+                    @if (_identityChoice == "phoenix")
+                    {
+                        <MudTextField @bind-Value="_pluginPhoenixUsername"
+                                      Label="Phoenix Username" Variant="Variant.Outlined"
+                                      Class="mb-3" FullWidth="true" />
+                        <MudTextField @bind-Value="_pluginPhoenixPassword"
+                                      Label="Phoenix Password" Variant="Variant.Outlined"
+                                      InputType="InputType.Password"
+                                      Class="mb-3" FullWidth="true" />
+
+                        @if (_challengeFor == "identity")
+                        {
+                            <TwoFactorCodeField Type="@_challengeType" @bind-Code="_twoFactorCode" />
+                        }
+                    }
+
+                    @if (!string.IsNullOrEmpty(_identityError))
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_identityError</MudAlert>
+                    }
+
+                    <div class="d-flex justify-space-between mt-4">
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack"
+                                   OnClick="() => _step = 2" Disabled="_identityBusy">Back</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                                   EndIcon="@Icons.Material.Filled.ArrowForward"
+                                   OnClick="ResolveIdentityAsync" Disabled="_identityBusy">
+                            @if (_identityBusy)
+                            {
+                                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            }
+                            Continue
+                        </MudButton>
+                    </div>
+                }
+                else
+                {
+                    @if (_pluginsLoading)
+                    {
+                        <div class="d-flex align-center gap-2 mb-3">
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                            <MudText Typo="Typo.body2">Loading available plugins...</MudText>
+                        </div>
+                    }
+                    else
+                    {
+                        @if (!string.IsNullOrEmpty(_pluginsError))
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@_pluginsError</MudAlert>
+                        }
+
+                        <MudText Typo="Typo.subtitle2" Class="mb-1">Included</MudText>
+                        <div class="mb-3">
+                            @foreach (var slug in CoreModules.Slugs)
+                            {
+                                var core = _availablePlugins.FirstOrDefault(p => p.Slug == slug);
+                                <div class="d-flex align-center gap-3 mb-2">
+                                    <MudCheckBox T="bool" Value="true" Disabled="true" />
+                                    <div style="min-width:0;">
+                                        <MudText Typo="Typo.body2" Style="font-weight:600;">@(core?.Name ?? CoreName(slug))</MudText>
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@(core?.Description ?? CoreDescription(slug))</MudText>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+
+                        @if (_availablePlugins.Any(p => !CoreModules.Contains(p.Slug)))
+                        {
+                            <MudText Typo="Typo.subtitle2" Class="mb-1">Optional</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-2 d-block">
+                                Tier: @_pluginTier
+                            </MudText>
+
+                            <div style="max-height:260px;overflow-y:auto;" class="mb-3">
+                                @foreach (var p in _availablePlugins.Where(p => !CoreModules.Contains(p.Slug)))
+                                {
+                                    <div class="d-flex align-center gap-3 mb-2">
+                                        <MudCheckBox T="bool" Value="@_selectedSlugs.Contains(p.Slug)"
+                                                     ValueChanged="@((bool v) => ToggleSlug(p.Slug, v))" />
+                                        <div style="min-width:0;">
+                                            <MudText Typo="Typo.body2" Style="font-weight:600;">
+                                                @p.Name
+                                                <MudChip T="string" Size="Size.Small" Class="ml-1">@p.MinTier</MudChip>
+                                            </MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">@p.Description</MudText>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+
+                    }
+
+                    <div class="d-flex justify-space-between mt-4">
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack"
+                                   OnClick="BackFromPlugins">Back</MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                                   EndIcon="@Icons.Material.Filled.ArrowForward"
+                                   OnClick="() => _step = 4">
+                            Next
+                        </MudButton>
+                    </div>
+                }
+            }
+
+            <!-- -- Step 4: Finish ------------------------------------------ -->
+            @if (_step == 4 && !_setupDone)
             {
                 <MudText Typo="Typo.h6" Class="mb-3" Style="font-weight:700;">Review &amp; Finish</MudText>
 
@@ -231,15 +467,21 @@
                     <MudListItem Icon="@Icons.Material.Filled.Storage" IconColor="Color.Primary">
                         <MudText Typo="Typo.body2">
                             <b>Storage:</b>
-                            @(_dbChoice == "mysql" ? $"MySQL -- {TruncateConn(_mysqlConn)}" : "SQLite (embedded)")
+                            @StorageSummary()
                         </MudText>
                     </MudListItem>
                     <MudListItem Icon="@Icons.Material.Filled.Person" IconColor="Color.Primary">
                         <MudText Typo="Typo.body2">
                             <b>Account:</b>
                             @(_accountChoice == "local"
-                                ? $"Local -- {_username}"
-                                : $"Phoenix -- {_username}")
+                                ? $"Local – {_username}"
+                                : $"Phoenix – {_username}")
+                        </MudText>
+                    </MudListItem>
+                    <MudListItem Icon="@Icons.Material.Filled.Extension" IconColor="Color.Primary">
+                        <MudText Typo="Typo.body2">
+                            <b>Modules:</b>
+                            @($"Dashboard, Server Control, Community{(_selectedSlugs.Count == 0 ? "" : $" and {_selectedSlugs.Count} more")}")
                         </MudText>
                     </MudListItem>
                 </MudList>
@@ -251,7 +493,7 @@
 
                 <div class="d-flex justify-space-between mt-4">
                     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack"
-                               OnClick="() => _step = 2" Disabled="_finishing">Back</MudButton>
+                               OnClick="() => _step = 3" Disabled="_finishing">Back</MudButton>
                     <MudButton Variant="Variant.Filled" Color="Color.Success"
                                Size="Size.Large"
                                StartIcon="@Icons.Material.Filled.CheckCircle"
@@ -266,21 +508,50 @@
                 </div>
             }
 
-            <!-- -- Step 3: Done (restart required) -------------------------- -->
-            @if (_step == 3 && _setupDone)
+            <!-- -- Step 4: Done (restart required) -------------------------- -->
+            @if (_step == 4 && _setupDone)
             {
                 <div class="d-flex flex-column align-center" style="gap:12px;">
                     <MudIcon Icon="@Icons.Material.Filled.CheckCircle"
                              Style="font-size:56px;color:var(--mud-palette-success);" />
                     <MudText Typo="Typo.h6" Style="font-weight:700;">Setup Complete</MudText>
                     <MudText Typo="Typo.body2" Color="Color.Secondary" Align="Align.Center">
-                        A security key was generated and saved.
-                        <b>Restart Trion Web</b> to load it, then sign in.
+                        <b>Restart Trion Control Panel</b> to start with these settings, then sign in.
                     </MudText>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.RestartAlt"
+                               OnClick="RestartAsync" Disabled="_restarting">
+                        @if (_restarting)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                            <span>Restarting... the sign-in page opens by itself</span>
+                        }
+                        else
+                        {
+                            <span>Restart now</span>
+                        }
+                    </MudButton>
+                    @if (!string.IsNullOrEmpty(_restartError))
+                    {
+                        <MudAlert Severity="Severity.Error" Dense="true" Style="width:100%;">@_restartError</MudAlert>
+                    }
+
+                    @if (_pluginInstallWarnings.Count > 0)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Style="width:100%;">
+                            Some plugins could not be installed automatically:
+                            <ul class="mb-0">
+                                @foreach (var w in _pluginInstallWarnings)
+                                {
+                                    <li>@w</li>
+                                }
+                            </ul>
+                            You can retry from Modules after signing in.
+                        </MudAlert>
+                    }
+
                     <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2" Style="width:100%;">
-                        <b>Why a restart?</b> The HMAC key that secures communication between
-                        Trion Web and the Agent daemon is loaded at startup.
-                        Restarting applies it without storing secrets in config files.
+                        <b>Why a restart?</b> Trion reads at startup where its settings live (the MySQL database
+                        setup prepared) and the key that secures its commands to Trion Agent.
                     </MudAlert>
                 </div>
             }
@@ -288,12 +559,28 @@
         </div>
     </div>
 </div>
+}
 
 @code {
-    private int    _step        = 0;
+    private bool   _open;              // false until the server has seen that setup is not done yet
+    private int    _step        = 1;   // 0 take over Trion Desktop (when found), 1 database, 2 account, 3 modules, 4 finish
     private string _globalError = string.Empty;
 
-    private string  _dbChoice   = "sqlite";
+    // -- An old Trion Desktop the installer found (DesktopTakeover) --------------
+    private DesktopTakeover.Plan? _takeover;
+    private bool    _takeMySql, _takeGameData, _takeClients, _takeDdns, _takeWebsite;
+    private readonly HashSet<string> _takeRepacks = new(StringComparer.OrdinalIgnoreCase);
+    private bool    _takingOver;
+    private string? _takeoverMessage;
+    private string? _takeoverError;
+
+    private string  _dbChoice   = "managed";
+    private bool    _preparing;
+    private string? _prepareMessage;
+    private string? _managedError;
+    private bool    _managedReady;
+    private string? _rootPassword;   // shown once, then forgotten by the page
+    private bool    _rootSaved;
     private string  _mysqlConn  = string.Empty;
     private bool?   _mysqlOk    = null;
     private string? _mysqlError;
@@ -304,6 +591,27 @@
     private string  _password        = string.Empty;
     private string  _passwordConfirm = string.Empty;
     private string? _accountError;
+
+    // -- Plugins step -----------------------------------------------------
+    private string  _identityChoice         = "guest";
+    private bool    _identityResolved        = false;
+    private bool    _identityBusy            = false;
+    private string? _identityError;
+    private string  _pluginPhoenixUsername   = string.Empty;
+    private string  _pluginPhoenixPassword   = string.Empty;
+
+    // -- Phoenix 2FA (either step) ------------------------------------------
+    private string? _challengeFor;     // "account" | "identity" while a code is awaited
+    private string? _challengeToken;
+    private string? _challengeType;
+    private string  _twoFactorCode = string.Empty;
+
+    private bool                        _pluginsLoading = false;
+    private string?                     _pluginsError;
+    private string                      _pluginTier = "free";
+    private List<PluginStoreEntry>      _availablePlugins = [];
+    private readonly HashSet<string>    _selectedSlugs    = [];
+    private readonly List<string>       _pluginInstallWarnings = [];
 
     private bool    _finishing   = false;
     private bool    _setupDone   = false;
@@ -319,8 +627,289 @@
 
     protected override async Task OnInitializedAsync()
     {
+        // Decided on the server: a browser that ignores the redirect still gets an empty page
         if (await Setup.IsCompletedAsync())
+        {
             Nav.NavigateTo("/login", replace: true);
+            return;
+        }
+        _open = true;
+        Infra.ProgressChanged += OnInfraProgress;
+        FindDesktop();
+    }
+
+    /// <summary>Windows: the installer left a note where Trion Desktop is; show what it has, everything usable ticked.</summary>
+    private void FindDesktop()
+    {
+        if (!OperatingSystem.IsWindows() || DesktopTakeover.FoundDirectory(TrionPaths.DataDirectory) is not { } dir) return;
+        try
+        {
+            var plan = DesktopTakeover.Read(dir, AppContext.BaseDirectory, TrionPaths.DataDirectory);
+            if (plan.IsEmpty) { DesktopTakeover.Close(TrionPaths.DataDirectory, ["Nothing to take over."]); return; }
+            _takeover     = plan;
+            _takeMySql    = plan.MySql is { Usable: true };
+            _takeGameData = plan.GameData.Any(g => g.Usable);
+            _takeClients  = plan.GameClients.Count > 0;
+            _takeDdns     = plan.Ddns is not null;
+            _takeWebsite  = plan.Website is not null;
+            foreach (var r in plan.Repacks.Where(r => r.Usable)) _takeRepacks.Add(r.Slug);
+            _step = 0;
+        }
+        catch (Exception ex)
+        {
+            // Unreadable (a damaged Settings.db): setup goes on as on a new machine; the note stays for another try
+            _globalError = $"Trion Desktop was found in {dir}, but its settings could not be read: {ex.Message}";
+        }
+    }
+
+    private void ToggleRepack(string slug, bool on)
+    {
+        if (on) _takeRepacks.Add(slug); else _takeRepacks.Remove(slug);
+    }
+
+    private void SkipTakeover()
+    {
+        DesktopTakeover.Close(TrionPaths.DataDirectory, ["Skipped: started fresh."]);
+        _takeover = null;
+        _step = 1;
+    }
+
+    private async Task TakeOverAsync()
+    {
+        if (_takeover is not { } plan) return;
+        _takingOver = true;
+        _takeoverError = null;
+        _takeoverMessage = "Taking over...";
+        StateHasChanged();
+        try
+        {
+            var repacks  = Services.GetRequiredService<Trion.Core.Services.Repack.InstalledRepackStore>();
+            var manager  = Services.GetRequiredService<Trion.Core.Services.Repack.RepackManager>();
+            var ddns     = Services.GetRequiredService<Trion.Plugins.Sdk.Ddns.IDdnsConfiguration>();
+            var choices  = new DesktopTakeover.Choices(_takeMySql, _takeRepacks, _takeGameData, _takeClients, _takeDdns, _takeWebsite);
+            var targets  = new DesktopTakeover.Targets(
+                AppDirectory:   AppContext.BaseDirectory,
+                DataDirectory:  TrionPaths.DataDirectory,
+                Infra:          InfraSettings,
+                AddRepack:      r => repacks.UpsertAsync(r),
+                ChooseRepack:   slug => Settings.SetAsync("servers:active_repack", slug),
+                SaveGameClient: (exp, path) => manager.SaveGameClientAsync(new Trion.Plugins.Sdk.Repack.GameClientSettings(exp, path, null)),
+                SaveDdns:       d => ddns.SaveAsync(DdnsFromDesktop(d)));
+            var report = await Task.Run(() => DesktopTakeover.ApplyAsync(plan, choices, targets,
+                line => { _takeoverMessage = line; InvokeAsync(StateHasChanged); }));
+            DesktopTakeover.Close(TrionPaths.DataDirectory, report);
+            _takeover = null;
+            _step = 1;
+        }
+        catch (Exception ex)
+        {
+            // What was moved before the error stays moved and registered; the rest can be tried again or skipped
+            _takeoverError = $"Taking over stopped: {ex.Message}";
+        }
+        finally
+        {
+            _takingOver = false;
+        }
+    }
+
+    /// <summary>Desktop's DDNS names its service by a word of its own; the secret goes into the field the service uses.</summary>
+    private static Trion.Plugins.Sdk.Ddns.DdnsSettings DdnsFromDesktop(DesktopTakeover.DdnsFound d)
+    {
+        var kind = d.Service.ToLowerInvariant() switch
+        {
+            "afraid"   => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.FreeDns,
+            "allinkl"  => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.AllInkl,
+            "cloudflare" => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Cloudflare,
+            "dyndns"   => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Dyn,
+            "dynu"     => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Dynu,
+            "enom"     => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Enom,
+            "freemyip" => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Freemyip,
+            "noip"     => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.NoIp,
+            "ovh"      => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Ovh,
+            "strato"   => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.Strato,
+            _          => Trion.Plugins.Sdk.Ddns.DdnsProviderKind.DuckDns,
+        };
+        var fields = Trion.Plugins.Sdk.Ddns.DdnsProviders.All.FirstOrDefault(p => p.Kind == kind)?.Fields.Select(f => f.Field).ToList() ?? [];
+        var secret = fields.FirstOrDefault(f => f is Trion.Plugins.Sdk.Ddns.DdnsField.Password or Trion.Plugins.Sdk.Ddns.DdnsField.Token
+                                                     or Trion.Plugins.Sdk.Ddns.DdnsField.ApiToken);
+        string? Secret(Trion.Plugins.Sdk.Ddns.DdnsField f) => secret == f && d.Password.Length > 0 ? d.Password : null;
+        return new Trion.Plugins.Sdk.Ddns.DdnsSettings(kind, d.Hostname, d.IntervalMinutes, d.Enabled,
+            fields.Contains(Trion.Plugins.Sdk.Ddns.DdnsField.Username) ? d.Username : "", "", "",
+            Password: Secret(Trion.Plugins.Sdk.Ddns.DdnsField.Password),
+            Token:    Secret(Trion.Plugins.Sdk.Ddns.DdnsField.Token),
+            ApiToken: Secret(Trion.Plugins.Sdk.Ddns.DdnsField.ApiToken));
+    }
+
+    public void Dispose() => Infra.ProgressChanged -= OnInfraProgress;
+
+    private string StorageSummary() => _dbChoice switch
+    {
+        "managed" => ExistingDatabase() is { } existing
+            ? $"{existing.Name} (already installed) – database {SettingsStorage.DatabaseName}"
+            : $"MySQL installed by Trion – database {SettingsStorage.DatabaseName}",
+        "mysql"   => $"MySQL – {TruncateConn(_mysqlConn)}",
+        _         => "SQLite (embedded)",
+    };
+
+    private void OnInfraProgress(InfraService s)
+    {
+        if (!_preparing || s != InfraService.Database) return;
+        var msg = Database()?.LastMessage;
+        if (!string.IsNullOrWhiteSpace(msg)) _prepareMessage = msg;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private InfraServiceStatus? Database() =>
+        Infra.GetStatuses().FirstOrDefault(x => x.Service == InfraService.Database);
+
+    /// <summary>Linux: MariaDB or another server Trion did not install, which setup uses instead of installing MySQL.</summary>
+    private Trion.Core.Infrastructure.LinuxInfraBackend.ExistingDatabase? ExistingDatabase() =>
+        Services.GetService<Trion.Core.Infrastructure.LinuxInfraBackend>()?.ExistingDatabaseServer();
+
+    private string ManagedStatusText() => ExistingDatabase() is { } existing
+        ? existing.IsRunning
+            ? $"{existing.Label} is already installed here, so setup uses it instead of installing MySQL: it creates a " +
+              $"'{SettingsStorage.DatabaseName}' database and user for Trion, and a login of Trion's own " +
+              $"({Trion.Core.Agent.MySqlLogins.TrionAdmin}) for the repacks' databases. " +
+              $"{existing.Name}'s configuration and root login stay as they are."
+            : $"{existing.Label} is installed here but not running. Start it ({(existing.Unit is { } u ? $"sudo systemctl start {u}" : "it is not a system service")}), then continue."
+        : Database() switch
+    {
+        { IsManaged: false } => "Trion cannot install MySQL on this system. Pick another option.",
+        { IsInstalled: true, IsProcessRunning: true } => $"Trion's MySQL is installed and running. Setup creates a '{SettingsStorage.DatabaseName}' database and user for Trion in it.",
+        { IsInstalled: true } => "Trion's MySQL is installed. Setup starts it and creates a database for Trion.",
+        _ => "Setup installs MySQL now (this takes a few minutes), gives its root user a random password (shown once on the next page) and creates a database for Trion.",
+    };
+
+    /// <summary>
+    /// "MySQL, installed by Trion": install it when missing (Windows: the portable copy; Linux:
+    /// Oracle's package through Trion Agent), start it, then create Trion's own database and
+    /// user with the admin login Trion stored when it installed MySQL.
+    /// </summary>
+    private async Task PrepareManagedAsync()
+    {
+        _preparing = true;
+        _managedError = null;
+        _prepareMessage = "Checking MySQL...";
+        StateHasChanged();
+        try
+        {
+            if (!OperatingSystem.IsWindows() && !await AgentReachableAsync())
+                throw new InvalidOperationException(
+                    "Installing and starting MySQL needs Trion Agent, which is not running: sudo systemctl start trion-agent. " +
+                    "Or pick another option.");
+
+            if (ExistingDatabase() is { } existing)
+            {
+                await UseExistingDatabaseAsync(existing);
+                return;
+            }
+
+            if (Database() is not { IsManaged: true } db)
+                throw new InvalidOperationException("Trion cannot install MySQL on this system. Pick another option.");
+            var installedNow = !db.IsInstalled;
+            if (installedNow)
+            {
+                _prepareMessage = "Installing MySQL...";
+                StateHasChanged();
+                await Infra.InstallAsync(InfraService.Database);
+            }
+            if (Database() is { IsProcessRunning: false })
+            {
+                _prepareMessage = "Starting MySQL...";
+                StateHasChanged();
+                await Infra.StartAsync(InfraService.Database);
+            }
+
+            _prepareMessage = $"Creating the '{SettingsStorage.DatabaseName}' database...";
+            StateHasChanged();
+            string? admin = null;
+            for (var i = 0; i < 30 && admin is null; i++)   // MySQL may still be starting
+            {
+                admin = await SettingsStorage.FindAdminConnectionAsync(Settings);
+                if (admin is null) await Task.Delay(2000);
+            }
+            if (admin is null)
+                throw new InvalidOperationException("MySQL runs, but Trion could not log in to it as administrator.");
+
+            if (string.IsNullOrEmpty(InfraSettings.MySqlAdminPassword))
+            {
+                // Windows' portable MySQL starts with a fixed root password: replace it
+                _prepareMessage = "Securing MySQL (root password)...";
+                StateHasChanged();
+                var password = await SettingsStorage.SetRootPasswordAsync(admin);
+                InfraSettings.MySqlAdminPassword = password;
+                InfraSettings.Save();
+                admin = await SettingsStorage.FindAdminConnectionAsync(Settings)
+                    ?? throw new InvalidOperationException("The new root password does not work.");
+                _rootPassword = password;
+            }
+            else if (installedNow)
+            {
+                _rootPassword = InfraSettings.MySqlAdminPassword;   // Linux: set by the install
+            }
+
+            _mysqlConn    = await SettingsStorage.ProvisionAsync(admin);
+            _managedReady = true;
+            if (_rootPassword is null) _step = 2;
+        }
+        catch (Exception ex)
+        {
+            _managedError = $"MySQL could not be prepared: {ex.Message}";
+        }
+        finally
+        {
+            _preparing = false;
+        }
+    }
+
+    /// <summary>
+    /// A server Trion did not install (MariaDB on a shared machine): no install, no root password, no configuration.
+    /// Trion Agent gives Trion a login of its own (as root over the server's socket); a login stored before is kept.
+    /// </summary>
+    private async Task UseExistingDatabaseAsync(Trion.Core.Infrastructure.LinuxInfraBackend.ExistingDatabase existing)
+    {
+        if (!existing.IsRunning)
+            throw new InvalidOperationException(
+                $"{existing.Label} is installed but not running. Start it{(existing.Unit is { } u ? $" (sudo systemctl start {u})" : "")}, then continue.");
+
+        var admin = await SettingsStorage.FindAdminConnectionAsync(Settings);
+        if (admin is null)
+        {
+            _prepareMessage = $"Adding Trion's own login to {existing.Name}...";
+            StateHasChanged();
+            var password = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            await Services.GetRequiredService<Trion.Core.Infrastructure.LinuxInfraBackend>().CreateTrionAdminAsync(password, default);
+            if (InfraSettings is Trion.Web.Services.WebInfraSettings web) web.MySqlAdminUser = Trion.Core.Agent.MySqlLogins.TrionAdmin;
+            InfraSettings.MySqlAdminPassword = password;
+            InfraSettings.Save();
+            admin = await SettingsStorage.FindAdminConnectionAsync(Settings)
+                ?? throw new InvalidOperationException($"{existing.Name} has Trion's login now, but it does not work over TCP (127.0.0.1:3306).");
+        }
+
+        _prepareMessage = $"Creating the '{SettingsStorage.DatabaseName}' database in {existing.Name}...";
+        StateHasChanged();
+        _mysqlConn    = await SettingsStorage.ProvisionAsync(admin);
+        _managedReady = true;
+        _step = 2;   // no root password to show: Trion never had root's
+    }
+
+    private async Task CopyRootPasswordAsync()
+    {
+        try { await JS.InvokeVoidAsync("navigator.clipboard.writeText", _rootPassword); }
+        catch (JSException) { /* clipboard needs HTTPS or localhost: the user copies it by hand */ }
+    }
+
+    private void LeaveRootPassword()
+    {
+        _rootPassword = null;
+        _step = 2;
+    }
+
+    private async Task<bool> AgentReachableAsync()
+    {
+        try { return await Agent.PingAsync(); }
+        catch (Exception) { return false; }
     }
 
     private async Task TestMySqlAsync()
@@ -329,14 +918,17 @@
         _mysqlOk    = null;
         _mysqlError = null;
         StateHasChanged();
-        var (ok, err) = await Setup.TestMySqlAsync(_mysqlConn);
+        var (ok, err, conn) = await Setup.TestMySqlAsync(_mysqlConn);
+        // The string setup will use: with Trion's own database when none was named (shown in the field)
+        if (ok) _mysqlConn = conn;
         _mysqlOk    = ok;
         _mysqlError = err;
         _testing    = false;
     }
 
-    private void AdvanceFromStorage()
+    private async Task AdvanceFromStorage()
     {
+        if (_dbChoice == "managed" && !_managedReady) { await PrepareManagedAsync(); return; }
         if (_dbChoice == "mysql" && _mysqlOk != true) return;
         _step = 2;
     }
@@ -360,13 +952,136 @@
         {
             _testing = true;
             StateHasChanged();
-            var (ok, err) = await Setup.ValidatePhoenixApiAccountAsync(_username, _password);
+            var error = await PhoenixSignInAsync("account", _username, _password);
             _testing = false;
-            if (!ok)
-            { _accountError = err ?? "Phoenix verification failed."; return; }
+            if (error is not null)
+            { _accountError = error; return; }
+            if (_challengeFor is not null)
+                return;   // code requested – the user enters it and presses Next again
+
+            // Already validated + linked (key/tier stored) -- go straight to the plugin list.
+            _identityResolved = true;
+            await LoadPluginsAsync();
         }
 
         _step = 3;
+    }
+
+    private void BackFromPlugins()
+    {
+        // Let a "local" owner re-pick their plugin-store identity instead of just going back.
+        if (_accountChoice == "local")
+        {
+            _identityResolved = false;
+            _identityError    = null;
+        }
+        _step = 2;
+    }
+
+    private async Task ResolveIdentityAsync()
+    {
+        _identityError = null;
+
+        if (_identityChoice == "phoenix")
+        {
+            if (string.IsNullOrWhiteSpace(_pluginPhoenixUsername) || string.IsNullOrWhiteSpace(_pluginPhoenixPassword))
+            { _identityError = "Username and password are required."; return; }
+
+            _identityBusy = true;
+            StateHasChanged();
+            var error = await PhoenixSignInAsync("identity", _pluginPhoenixUsername, _pluginPhoenixPassword);
+            _identityBusy = false;
+            if (error is not null)
+            { _identityError = error; return; }
+            if (_challengeFor is not null)
+                return;   // code requested – the user enters it and presses Continue again
+        }
+        else if (_identityChoice == "guest")
+        {
+            _identityBusy = true;
+            StateHasChanged();
+            var (ok, err) = await PhoenixIdentity.AcquireGuestKeyAsync();
+            _identityBusy = false;
+            if (!ok)
+            { _identityError = err ?? "Could not obtain a guest key."; return; }
+        }
+        // (Every install downloads the core modules, so there is always an identity: Phoenix or guest)
+
+        _identityResolved = true;
+        await LoadPluginsAsync();
+    }
+
+    /// <summary>
+    /// Phoenix sign-in for either wizard step. The first call sends the password;
+    /// if Phoenix asks for a 2FA code, the next call (same step) sends the code.
+    /// Returns an error message, or null -- check <see cref="_challengeFor"/> to
+    /// tell "signed in" from "code requested".
+    /// </summary>
+    private async Task<string?> PhoenixSignInAsync(string step, string username, string password)
+    {
+        PhoenixLoginResult result;
+        if (_challengeFor == step && _challengeToken is not null)
+        {
+            if (_twoFactorCode.Length != 6)
+                return "Enter the 6-digit verification code.";
+            result = await Setup.VerifyPhoenixTwoFactorAsync(_challengeToken, _twoFactorCode);
+        }
+        else
+        {
+            result = await Setup.ValidatePhoenixApiAccountAsync(username, password);
+        }
+
+        if (result.RequiresTwoFactor)
+        {
+            (_challengeFor, _challengeToken, _challengeType, _twoFactorCode) =
+                (step, result.ChallengeToken, result.TwoFactorType, string.Empty);
+            return null;
+        }
+
+        if (!result.Success)
+        {
+            // An expired challenge can't be retried -- start over from the password
+            if (result.Error?.Contains("expired", StringComparison.OrdinalIgnoreCase) == true)
+                _challengeFor = _challengeToken = null;
+            return result.Error ?? "Phoenix verification failed.";
+        }
+
+        _challengeFor = _challengeToken = null;
+        return null;
+    }
+
+    private async Task LoadPluginsAsync()
+    {
+        _pluginsLoading = true;
+        StateHasChanged();
+
+        var (plugins, tier, error) = await PluginStore.GetAvailablePluginsAsync();
+        // Only modules that run on this system (a Windows-only one such as Repack Installer is not offered on Linux)
+        _availablePlugins = plugins.Where(p => Trion.Plugins.Sdk.PluginPlatforms.Supports(p.Platforms)).ToList();
+        _pluginTier       = tier;
+        _pluginsError     = error;
+        _pluginsLoading   = false;
+    }
+
+    private void ToggleSlug(string slug, bool selected)
+    {
+        if (selected) _selectedSlugs.Add(slug);
+        else          _selectedSlugs.Remove(slug);
+    }
+
+    private bool    _restarting;
+    private string? _restartError;
+
+    private async Task RestartAsync()
+    {
+        _restartError = null;
+        _restarting   = true;
+        // Watch for the server before it goes away: the page reloads (to the sign-in) once it is back
+        try { await JS.InvokeVoidAsync("trionShell.reloadWhenBack"); }
+        catch (JSException) { }
+
+        _restartError = Restarter.Restart();
+        if (_restartError is not null) _restarting = false;
     }
 
     private async Task FinishAsync()
@@ -377,13 +1092,23 @@
 
         try
         {
-            bool    useMySql = _dbChoice == "mysql";
+            bool    useMySql = _dbChoice is "mysql" or "managed";
             string? connStr  = useMySql ? _mysqlConn : null;
+            // Managed: Trion's own MySQL (Windows starts its portable copy). A server Trion only uses is not
+            Setup.ManagedMySql = _dbChoice == "managed" && ExistingDatabase() is null;
 
             if (_accountChoice == "local")
                 await Setup.CompleteWithLocalAccountAsync(_username, _password, useMySql, connStr);
             else
                 await Setup.CompleteWithPhoenixApiAccountAsync(_username, useMySql, connStr);
+
+            // The core modules first (no choice), then the ones picked; a core one that fails is installed at the next start
+            foreach (var slug in CoreModules.Slugs.Concat(_selectedSlugs.Where(s => !CoreModules.Contains(s))))
+            {
+                var result = await Installer.InstallAsync(slug);
+                if (!result.Success)
+                    _pluginInstallWarnings.Add($"{slug}: {result.Error}");
+            }
 
             _setupDone = true;
             _finishing = false;
@@ -394,6 +1119,23 @@
             _finishing   = false;
         }
     }
+
+    // Shown while the store's list is not loaded (offline): the core modules are installed anyway
+    private static string CoreName(string slug) => slug switch
+    {
+        "dashboard"      => "Dashboard",
+        "server-control" => "Server Control",
+        "community"      => "Community",
+        _                => slug,
+    };
+
+    private static string CoreDescription(string slug) => slug switch
+    {
+        "dashboard"      => "The start page: this machine, its services and your game servers.",
+        "server-control" => "Start and stop the database, the web server and your game servers.",
+        "community"      => "News from Phoenix and the community's links.",
+        _                => "",
+    };
 
     private static string TruncateConn(string conn) =>
         string.IsNullOrWhiteSpace(conn) ? "(none)"

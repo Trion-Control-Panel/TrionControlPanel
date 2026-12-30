@@ -1,0 +1,12 @@
+@* The dialog a module's side-panel button (PluginNavButton) opens: the host's dialog frame
+   with the module's component as its content, so the module brings only the content. *@
+
+<MudDialog>
+    <DialogContent>
+        <DynamicComponent Type="Component" />
+    </DialogContent>
+</MudDialog>
+
+@code {
+    [Parameter, EditorRequired] public Type Component { get; set; } = default!;
+}

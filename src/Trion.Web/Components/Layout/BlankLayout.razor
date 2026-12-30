@@ -6,7 +6,7 @@
 
 <MudThemeProvider Theme="_theme" IsDarkMode="@ThemeState.IsDark" />
 <MudPopoverProvider />
-<MudDialogProvider />
+<MudDialogProvider CloseOnEscapeKey="true" />
 <MudSnackbarProvider />
 
 @Body
@@ -23,15 +23,16 @@
     {
         if (!firstRender) return;
 
-        var savedColor = await JS.InvokeAsync<string?>("localStorage.getItem", "trion_theme_color");
+        var savedColor = await JS.InvokeAsync<string?>("trionStore.get", "trion_theme_color");
         if (!string.IsNullOrWhiteSpace(savedColor) && TrionThemes.All.Any(t => t.Id == savedColor))
             ThemeState.SetColor(savedColor);
 
-        var savedDark = await JS.InvokeAsync<string?>("localStorage.getItem", "trion_theme_dark");
+        var savedDark = await JS.InvokeAsync<string?>("trionStore.get", "trion_theme_dark");
         if (!string.IsNullOrWhiteSpace(savedDark) && bool.TryParse(savedDark, out var isDark))
             ThemeState.SetVariant(isDark);
 
         _theme = TrionThemes.BuildMudTheme(ThemeState.CurrentColorId);
+        await JS.InvokeVoidAsync("trionShell.setTheme", ThemeState.IsDark);
         await InvokeAsync(StateHasChanged);
     }
 

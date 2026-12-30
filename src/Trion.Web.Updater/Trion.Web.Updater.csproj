@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+
+    <!-- Same version source as Trion.Web: see that project for why. -->
+    <TrionVersionFile>$(MSBuildThisFileDirectory)..\..\VERSION</TrionVersionFile>
+    <Version Condition="Exists('$(TrionVersionFile)')">$([System.IO.File]::ReadAllText('$(TrionVersionFile)').Trim())</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Linked, not referenced: the updater stays free of Trion.Core's dependencies. -->
+    <Compile Include="..\Trion.Core\Services\Update\ReleaseSignature.cs" Link="ReleaseSignature.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Cross-platform: throws PlatformNotSupportedException on non-Windows at the
+         one call site that uses it, guarded by OperatingSystem.IsWindows(). -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,92 @@
+/* ==========================================================================
+   Breakpoints: what changes on tablets and phones (the bottom tab bar
+   replaces the side panel). Loaded after the files above, so these win.
+   ========================================================================== */
+
+/* ==========================================================================
+   Breakpoints
+   ========================================================================== */
+@media (max-width: 1500px) { :root { --content-max: 1240px; } }
+
+@media (max-width: 1000px) {
+    :root { --content-pad: var(--space-5); }
+}
+
+/* Phones: bottom tab bar replaces the side nav */
+@media (max-width: 760px) {
+    :root {
+        --shell-gap:   8px;
+        --content-pad: var(--space-4);
+        --header-height: 56px;
+    }
+
+    .tg-shell,
+    .tg-shell[data-nav] {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: var(--header-height) minmax(0, 1fr) var(--tabbar-height);
+        grid-template-areas: "header" "main" "tabbar";
+        column-gap: 0;
+        padding: max(var(--shell-gap), env(safe-area-inset-top)) max(var(--shell-gap), env(safe-area-inset-right))
+                 max(var(--shell-gap), env(safe-area-inset-bottom)) max(var(--shell-gap), env(safe-area-inset-left));
+    }
+
+    .tg-shell:has(> .tg-footer),
+    .tg-shell[data-nav]:has(> .tg-footer) {
+        grid-template-rows: var(--header-height) minmax(0, 1fr) auto var(--tabbar-height);
+        grid-template-areas: "header" "main" "footer" "tabbar";
+    }
+
+    /* Narrower bottom-bar buttons, still all one size */
+    .tg-footer-btn { width: 104px; padding: 0 var(--space-2); gap: 6px; }
+
+    .tg-nav, .tg-edge, .tg-shell[data-nav="hidden"] .tg-edge { display: none; }
+    .tg-phone-only { display: contents; }
+
+    .tg-tabbar {
+        grid-area: tabbar;
+        z-index: var(--z-nav);
+        display: flex;
+        align-items: stretch;
+        justify-content: space-around;
+        padding: var(--space-1);
+        border-radius: var(--radius-xl);
+    }
+
+    .tg-tab {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        min-height: 44px;
+        border-radius: var(--radius-lg);
+        color: var(--text-secondary);
+        text-decoration: none;
+        font-size: var(--text-xs);
+        transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+    }
+
+    .tg-tab span:last-child {
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        padding: 0 var(--space-1);
+    }
+
+    .tg-tab .mud-icon-root { font-size: 20px; }
+    .tg-tab.active { color: var(--text-primary); background: var(--accent-soft); }
+    .tg-tab.active .mud-icon-root { color: var(--accent); }
+
+    .trion-brand-sub { display: none; }
+    .tg-content { padding-top: var(--space-4); }
+    .tg-page-header { margin-bottom: var(--space-5); }
+}
+
+@media (max-width: 600px) {
+    .tg-header { padding: 0 var(--space-2) 0 var(--space-2); }
+    .tg-header-right { gap: 0; }
+    .mud-tabs-tabbar .mud-tab { padding: 0 var(--space-3); }
+}

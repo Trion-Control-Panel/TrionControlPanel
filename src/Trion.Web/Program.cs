@@ -1,8 +1,10 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.Data.Sqlite;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Localization;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
@@ -21,17 +23,25 @@ using Trion.Core.Services.Ddns;
 using Trion.Core.Services.Emulator;
 using Trion.Core.Services.Features;
 using Trion.Core.Services.Orchestration;
-using Trion.Core.Services.Software;
 using Trion.Core.Settings;
 using Trion.Core.Plugins;
 using Trion.Core.Services.Infrastructure;
 using Trion.Core.Setup;
 using Trion.Platform;
+using Trion.Plugins.Sdk;
 using Trion.UI.Localization;
 using Trion.Web.Components;
 using Trion.Web.Middleware;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// -- Service hosting ----------------------------------------------------------
+// Both calls are safe no-ops unless the process is actually launched by the
+// corresponding platform's service manager (SCM / systemd) -- always call both
+// so the same published binary works standalone, as a Windows Service, or as
+// a systemd unit without a build-time branch.
+builder.Services.AddWindowsService(options => options.ServiceName = "TrionWeb");
+builder.Services.AddSystemd();
 
 // -- Logging ----------------------------------------------------------------
 builder.Logging.ClearProviders();
@@ -59,20 +69,20 @@ if (string.IsNullOrWhiteSpace(hmacKey) && AgentSecretsFile.Exists)
         "Delete the file and run the setup wizard again, or set Agent__HmacSharedKey via environment variable.");
 
 // -- Settings database -----------------------------------------------------
-var dbPath      = Path.Combine(AppContext.BaseDirectory, "settings.db");
-var dbJsonPath  = Path.Combine(AppContext.BaseDirectory, "trion-db.json");
+// Trion's data: /var/lib/trion under systemd (the program folder is read-only there), else next
+// to the program (TrionPaths). Data an older version left next to the program moves once.
+TrionPaths.MoveLegacyData(Console.WriteLine);
+var dbPath = TrionPaths.Data("settings.db");
 
+// trion-db.json says where the settings are: MySQL by default since setup installs it, or
+// SQLite (settings.db, also used before setup). For MySQL, make sure it answers first: on
+// Windows Trion's portable MySQL is started here when the settings live in it.
 ISettingsRepository settingsRepo;
-
-if (File.Exists(dbJsonPath))
+var storage = SettingsStorage.Read();
+if (storage.IsMySql)
 {
-    using var jsonDoc = JsonDocument.Parse(File.ReadAllText(dbJsonPath));
-    var dbType  = jsonDoc.RootElement.GetProperty("DatabaseType").GetString();
-    var connStr = jsonDoc.RootElement.GetProperty("ConnectionString").GetString();
-
-    settingsRepo = dbType == "mysql" && !string.IsNullOrWhiteSpace(connStr)
-        ? new MySqlSettingsRepository(connStr)
-        : new SettingsRepository(dbPath);
+    await SettingsStorage.WaitUntilReachableAsync(storage, Console.WriteLine, TimeSpan.FromSeconds(90));
+    settingsRepo = new MySqlSettingsRepository(storage.ConnectionString!);
 }
 else
 {
@@ -86,15 +96,18 @@ builder.Services.AddSingleton(
 // -- Setup wizard -----------------------------------------------------------
 builder.Services.AddScoped<SetupService>();
 
-// -- Infrastructure status probes -------------------------------------------
-builder.Services.AddScoped<InfraStatusService>();
-
 // -- Auth services ----------------------------------------------------------
 builder.Services.Configure<EmulatorAuthOptions>(
     builder.Configuration.GetSection("Auth"));
 builder.Services.AddSingleton<AuditLogger>(sp =>
-    new AuditLogger(Path.Combine(AppContext.BaseDirectory, "Audit")));
+    // Next to the logs under systemd ($LOGS_DIRECTORY/audit), else Audit next to the program
+    new AuditLogger(Environment.GetEnvironmentVariable("LOGS_DIRECTORY") is { Length: > 0 }
+        ? Path.Combine(TrionLogger.DefaultFolder, "audit")
+        : Path.Combine(AppContext.BaseDirectory, "Audit")));
 builder.Services.AddSingleton<TokenService>();
+// Failed sign-ins per address, and signin.log for fail2ban (Fail2ban module), next to the logs
+builder.Services.AddSingleton(new SignInGuard(Path.Combine(TrionLogger.DefaultFolder, "signin.log")));
+builder.Services.AddScoped<Trion.Web.Auth.ClientAddress>();
 builder.Services.AddSingleton<EmulatorAuthService>();
 builder.Services.AddSingleton<RoleMappingService>();
 builder.Services.AddMemoryCache();
@@ -113,46 +126,155 @@ builder.Services.AddSingleton<MetricsChannelAccessor>();
 builder.Services.AddScoped<IMetricsChannelReader>(
     sp => sp.GetRequiredService<MetricsChannelAccessor>().CreateReader());
 builder.Services.AddHostedService<MachineMetricsWorker>();
-builder.Services.AddHostedService<ProcessMonitor>();
+// One instance: the hosted poller, and IProcessMonitor so running game servers can be tracked
+builder.Services.AddSingleton<ProcessMonitor>();
+builder.Services.AddSingleton<Trion.Core.Abstractions.Monitoring.IProcessMonitor>(sp => sp.GetRequiredService<ProcessMonitor>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ProcessMonitor>());
 
 // -- Feature gate -----------------------------------------------------------
 builder.Services.AddSingleton<IFeatureGate, DefaultFeatureGate>();
 
-// -- Emulator installer & third-party software ------------------------------
-builder.Services.AddSingleton<EmulatorInstaller>();
+// -- Phoenix identity ---------------------------------------------------------
+// Single source of truth for the active Phoenix API key/tier (real account,
+// persisted -- or an anonymous guest key, held in memory only and refetched
+// every process start, matching Trion.Desktop's ApiKeyService). See
+// Trion.Core/Auth/PhoenixIdentityService.cs.
+builder.Services.AddSingleton<Trion.Core.Auth.PhoenixIdentityService>();
+builder.Services.AddSingleton<Trion.Core.Services.Phoenix.PhoenixAccountService>();
+// Whether Phoenix is in maintenance (told by the heartbeat's answer; the banner on every page)
+builder.Services.AddSingleton<Trion.Core.Services.Phoenix.PhoenixMaintenance>();
+// Online-install counter, like Desktop's HeartbeatService (install UUID only)
+if (builder.Configuration.GetValue("Phoenix:Heartbeat", true))
+    builder.Services.AddHostedService<Trion.Core.Services.Phoenix.PhoenixHeartbeatWorker>();
+
+// -- Self-update --------------------------------------------------------------
+builder.Services.AddSingleton<Trion.Core.Services.Update.TrionWebUpdateService>();
+
+// -- Repack installer & third-party software ---------------------------------
+builder.Services.AddSingleton<Trion.Core.Services.Repack.InstalledRepackStore>();
+builder.Services.AddSingleton<Trion.Core.Services.Repack.RepackDatabaseProvisioner>();
+builder.Services.AddSingleton<Trion.Core.Services.Repack.RepackDatabaseImporter>();
+builder.Services.AddSingleton<Trion.Core.Services.Repack.RepackInstaller>();
 builder.Services.AddSingleton<ClientDataExtractor>();
-builder.Services.AddSingleton<ThirdPartySoftwareInstaller>(sp =>
-    new ThirdPartySoftwareInstaller(
+builder.Services.AddSingleton<Trion.Core.Services.Repack.RepackManager>();
+
+// -- MySQL + nginx/PHP (Settings → Infrastructure) -------------------------------
+// Windows: portable copies in Trion's folder (shared with Trion.Desktop, in Trion.Core),
+// any version from the official sites. Linux: the system packages (apt/dnf) through
+// Trion.Agent. Anywhere else nothing is registered and the plugin adapter reports them
+// as not managed.
+if (OperatingSystem.IsWindows())
+{
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.IInfraSettings, Trion.Web.Services.WebInfraSettings>();
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.IInfraHost, Trion.Web.Services.WebInfraHost>();
+    builder.Services.AddSingleton<IMySqlSetupService, MySqlSetupService>();
+    builder.Services.AddSingleton<Trion.Core.WebServer.INginxPhpSetupService, Trion.Core.WebServer.NginxPhpSetupService>();
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.UpstreamVersionCatalog>(_ => new());
+    builder.Services.AddSingleton(sp => new Trion.Core.Infrastructure.PortableComponentInstaller(
+        sp.GetRequiredService<Trion.Core.Infrastructure.UpstreamVersionCatalog>(),
+        sp.GetRequiredService<IMySqlSetupService>(),
+        sp.GetRequiredService<Trion.Core.WebServer.INginxPhpSetupService>(),
+        sp.GetRequiredService<TrionLogger>().CreateLogger("Infrastructure")));
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.Certificates.ICertificateStore, Trion.Core.Infrastructure.Certificates.PortableCertificateStore>();
+}
+else if (Trion.Core.Infrastructure.LinuxInfraBackend.IsSupported)
+{
+    // Debian, Ubuntu, Fedora, RHEL family, Arch (/etc/os-release); Arch takes MySQL versions from the catalog
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.IInfraSettings, Trion.Web.Services.WebInfraSettings>();
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.UpstreamVersionCatalog>(_ => new());
+    builder.Services.AddSingleton(sp => new Trion.Core.Infrastructure.LinuxInfraBackend(
         sp.GetRequiredService<IAgentClient>(),
-        new HttpClient(),
-        sp.GetRequiredService<TrionLogger>()));
+        sp.GetRequiredService<Trion.Core.Infrastructure.IInfraSettings>(),
+        sp.GetRequiredService<Trion.Core.Infrastructure.UpstreamVersionCatalog>(),
+        sp.GetRequiredService<TrionLogger>().CreateLogger("Infrastructure")));
+    builder.Services.AddSingleton<Trion.Core.Infrastructure.Certificates.ICertificateStore, Trion.Core.Infrastructure.LinuxCertificateStore>();
+}
+if (OperatingSystem.IsWindows() || Trion.Core.Infrastructure.LinuxInfraBackend.IsSupported)
+{
+    builder.Services.AddSingleton(sp => new Trion.Core.Infrastructure.Certificates.CertificateManager(
+        sp.GetRequiredService<Trion.Core.Infrastructure.IInfraSettings>(),
+        sp.GetRequiredService<Trion.Core.Infrastructure.Certificates.ICertificateStore>(),
+        sp.GetRequiredService<TrionLogger>().CreateLogger("Certificates")));
+    builder.Services.AddHostedService<Trion.Web.Services.CertificateRenewalWorker>();
+}
 
 // -- Server Orchestration ---------------------------------------------------
-// Register as singleton so the same instance is resolved via IEmulatorOrchestrator
-// and also registered as IHostedService for the background health-check loop.
+// Register as singleton so the same instance is resolved via IEmulatorOrchestrator.
+// Whether it also runs as a hosted background service (health checks /
+// auto-restart-on-crash) depends on whether a loaded plugin actually declares
+// PluginCapabilities.ServerOrchestration -- see the plugin-capability block below.
 builder.Services.AddSingleton<EmulatorOrchestrator>();
 builder.Services.AddSingleton<IEmulatorOrchestrator>(
     sp => sp.GetRequiredService<EmulatorOrchestrator>());
-builder.Services.AddHostedService(
-    sp => sp.GetRequiredService<EmulatorOrchestrator>());
+builder.Services.AddSingleton<ServerProfileRegistry>();
+// Windows has no unit that starts Trion Agent: Trion runs the copy in its agent folder itself
+if (OperatingSystem.IsWindows())
+{
+    builder.Services.AddHostedService<Trion.Web.Services.WindowsAgentHost>();
+    // Game servers that kept running while Trion restarted are taken back
+    builder.Services.AddHostedService<Trion.Web.Services.RunningServerAdoption>();
+    // And the web server: without this each restart of Trion left its nginx behind and the next start added one
+    builder.Services.AddHostedService<Trion.Web.Services.WebServerRecovery>();
+}
+builder.Services.AddSingleton<CustomServerService>();   // the Custom Servers module's servers
+builder.Services.AddSingleton<Trion.Core.Services.Repack.LinuxRepackBuilder>();   // the Server Builder module (slug repack-builder, Linux)
+builder.Services.AddSingleton<Trion.Core.Services.Uploads.UploadStore>();          // large uploads in pieces (/api/uploads, the SDK's ZipUpload)
+builder.Services.AddSingleton<Trion.Core.Services.Repack.ClientLibrary>();         // uploaded WoW clients and map data zips
+builder.Services.AddHostedService<Trion.Web.Services.RepackBuilderWorker>();   // its build queue, with no page open
 
 // -- DDNS -------------------------------------------------------------------
 // Load DDNS credentials from environment variables first (TRION_DDNS_* prefix).
 // Never put real credentials in appsettings.json -- use env vars or a secrets manager.
 // Example: TRION_DDNS_Password=secret  (maps to Ddns:Password via AddEnvironmentVariables prefix)
+// The DdnsPollingWorker hosted service is only started if a loaded plugin
+// declares PluginCapabilities.Ddns -- see the plugin-capability block below.
 builder.Configuration.AddEnvironmentVariables("TRION_DDNS_");
 builder.Services.Configure<DdnsOptions>(builder.Configuration.GetSection("Ddns"));
+builder.Services.AddSingleton<DdnsSettingsStore>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Ddns.IDdnsConfiguration>(sp => sp.GetRequiredService<DdnsSettingsStore>());
 builder.Services.AddSingleton<IDdnsUpdater>(sp =>
     new DdnsUpdater(
         new HttpClient(),
-        sp.GetRequiredService<IOptions<DdnsOptions>>(),
+        sp.GetRequiredService<DdnsSettingsStore>(),
         sp.GetRequiredService<ISettingsRepository>(),
         sp.GetRequiredService<TrionLogger>()));
-builder.Services.AddHostedService<DdnsPollingWorker>();
 
-// -- JWT Authentication -----------------------------------------------------
+// -- Authentication ---------------------------------------------------------
+// The browser UI signs in with a cookie (set by /auth/signin after the login page);
+// API clients send a JWT from /api/auth. A request with "Authorization: Bearer" is
+// checked as a JWT, anything else by the cookie. Every endpoint requires one of them
+// (FallbackPolicy below) unless it is marked AllowAnonymous.
+const string AuthScheme = "Trion";
 builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+    .AddAuthentication(o =>
+    {
+        o.DefaultScheme          = AuthScheme;
+        o.DefaultChallengeScheme = AuthScheme;
+    })
+    .AddPolicyScheme(AuthScheme, AuthScheme, o => o.ForwardDefaultSelector = ctx =>
+        ctx.Request.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? JwtBearerDefaults.AuthenticationScheme
+            : CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(CookieAuthenticationDefaults.AuthenticationScheme, o =>
+    {
+        o.Cookie.Name         = "trion_auth";
+        o.Cookie.HttpOnly     = true;
+        o.Cookie.SameSite     = SameSiteMode.Lax;      // links from Discord or a notification stay signed in
+        o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;   // plain http on localhost
+        o.ExpireTimeSpan      = TimeSpan.FromDays(7);
+        o.SlidingExpiration   = true;
+        o.LoginPath           = "/login";
+        o.ReturnUrlParameter  = "returnUrl";
+        // API and module endpoints answer 401 instead of redirecting to the login page
+        o.Events.OnRedirectToLogin = ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api") || !HttpMethods.IsGet(ctx.Request.Method))
+                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            else
+                ctx.Response.Redirect(ctx.RedirectUri);
+            return Task.CompletedTask;
+        };
+    })
     .AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
@@ -174,7 +296,11 @@ builder.Services
     });
 
 // -- Authorization policies -------------------------------------------------
+builder.Services.AddSingleton<Trion.Web.Auth.SignInTickets>();
+builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddAuthorizationBuilder()
+    .SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+        .RequireAuthenticatedUser().Build())
     .AddPolicy("RequireGmLevel1", p => p.RequireClaim("gm_level", "1", "2", "3"))
     .AddPolicy("RequireGmLevel2", p => p.RequireClaim("gm_level", "2", "3"))
     .AddPolicy("RequireGmLevel3", p => p.RequireClaim("gm_level", "3"));
@@ -192,28 +318,160 @@ builder.Services.AddRateLimiter(options =>
 });
 
 // -- Plugin system ---------------------------------------------------------
-var pluginsFolder   = Path.Combine(AppContext.BaseDirectory, "plugins");
+var pluginsFolder   = TrionPaths.Data("plugins");
 var approvalStore   = new PluginApprovalStore(dbPath, hmacKey);
-var strictMode      = builder.Configuration.GetValue<bool>("Plugins:StrictMode", false);
+var strictMode      = builder.Configuration.GetValue<bool>("Plugins:StrictMode", true);
 var navRegistry     = new PluginNavRegistry();
 var pluginLoader    = new PluginLoader(pluginsFolder, approvalStore, strictMode);
+// Module updates/removals staged while their DLL was loaded are applied before anything loads
+Trion.Core.Plugins.PluginInstaller.ApplyPendingChanges(pluginsFolder);
 pluginLoader.LoadAll();
 
 builder.Services.AddSingleton<IPluginApprovalStore>(approvalStore);
 builder.Services.AddSingleton(approvalStore);
 builder.Services.AddSingleton<IPluginNavRegistry>(navRegistry);
+builder.Services.AddSingleton(navRegistry);
 builder.Services.AddSingleton(pluginLoader);
-builder.Services.AddSingleton(new Trion.Core.Plugins.PluginInstaller(pluginsFolder, settingsRepo));
+// Modules are installed, updated and removed while Trion Control Panel runs (ModuleRuntime)
+var pluginEndpoints = new Trion.Web.Services.PluginEndpointSource();
+builder.Services.AddSingleton(pluginEndpoints);
+builder.Services.AddSingleton<Trion.Web.Services.ModuleRuntime>();
+builder.Services.AddSingleton(sp => new Trion.Core.Plugins.PluginInstaller(
+    pluginsFolder,
+    sp.GetRequiredService<Trion.Core.Auth.PhoenixIdentityService>(),
+    isLoaded: path => pluginLoader.Manifests.Any(m =>
+        m.LoadError is null &&
+        string.Equals(Path.GetFullPath(m.AssemblyPath), path, StringComparison.OrdinalIgnoreCase)),
+    wasScanned: path => pluginLoader.Manifests.Any(m =>
+        string.Equals(Path.GetFullPath(m.AssemblyPath), path, StringComparison.OrdinalIgnoreCase)))
+{
+    Activator       = sp.GetRequiredService<Trion.Web.Services.ModuleRuntime>(),
+    // A module that others need (ITrionPlugin.Requires) is not removed while they are there
+    RequiredBy      = slug => [.. pluginLoader.Manifests
+        .Where(m => !m.Slug.Equals(slug, StringComparison.OrdinalIgnoreCase)
+                 && m.Requires.Contains(slug, StringComparer.OrdinalIgnoreCase))
+        .Select(m => (m.Slug, m.Name))],
+    ChannelProvider = async ct => (await sp.GetRequiredService<Trion.Web.Services.UpdatePreferencesStore>().GetAsync(ct)).ModulesChannel,
+});
+builder.Services.AddSingleton<Trion.Web.Services.TrionWebRestarter>();
+builder.Services.AddSingleton<Trion.Web.Services.PhpAdvisoryCheck>();
 builder.Services.AddSingleton<Trion.Web.Services.PluginStoreService>();
+// -- Updates (Settings → Updates decides how Trion Control Panel and modules update) -----
+builder.Services.AddSingleton<Trion.Web.Services.UpdatePreferencesStore>();
+builder.Services.AddSingleton<Trion.Web.Services.UpdateStatusService>();
+builder.Services.AddSingleton<Trion.Web.Services.ModuleAutoUpdateWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Trion.Web.Services.ModuleAutoUpdateWorker>());
+builder.Services.AddHostedService<Trion.Web.Services.RetiredModuleCleanup>();
+builder.Services.AddSingleton<Trion.Web.Services.TrionWebAutoUpdateWorker>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Trion.Web.Services.TrionWebAutoUpdateWorker>());
+// -- Push notifications (Settings → Notifications) -----------------------------
+builder.Services.AddSingleton<Trion.Web.Services.Notifications.WebPushSender>();
+builder.Services.AddSingleton<Trion.Web.Services.Notifications.PushNotificationService>();
+// The Trion window on Windows (Trion.exe): its notification feed and keys (Api/WindowEndpoints.cs)
+builder.Services.AddSingleton<Trion.Web.Services.Window.WindowNotificationHub>();
+builder.Services.AddSingleton<Trion.Web.Services.Window.WindowLinkStore>();
+builder.Services.AddHostedService<Trion.Web.Services.Notifications.PushNotificationWorker>();
 
-foreach (var plugin in pluginLoader.Plugins)
-    plugin.ConfigureServices(builder.Services, builder.Configuration, navRegistry);
+// Each module's side-panel items are recorded under its DLL, so removing it takes them away, and with its
+// assembly, so their titles are shown in the viewer's language. A module comes after the ones it requires
+// (ITrionPlugin.Requires), so it finds what they registered.
+var startupPlugins = pluginLoader.Ordered;
+foreach (var (path, plugin) in startupPlugins)
+    plugin.ConfigureServices(builder.Services, builder.Configuration, navRegistry.For(path, plugin.GetType().Assembly));
+
+// -- Capability-gated background services ------------------------------------
+// Only start background work a loaded plugin actually declared it needs (see
+// Trion.Plugins.Sdk.PluginCapabilities) -- skip installing a plugin and its
+// backing hosted service never runs.
+// ModuleCapabilityHost starts them at startup for loaded modules, or later when a module
+// that needs one is installed.
+builder.Services.AddSingleton<DdnsPollingWorker>();
+builder.Services.AddSingleton(sp => new Trion.Web.Services.ModuleCapabilityHost(sp, new Dictionary<string, Type>
+{
+    [Trion.Plugins.Sdk.PluginCapabilities.Ddns]                = typeof(DdnsPollingWorker),
+    [Trion.Plugins.Sdk.PluginCapabilities.ServerOrchestration] = typeof(EmulatorOrchestrator),
+}));
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Trion.Web.Services.ModuleCapabilityHost>());
 
 // -- UI & Framework services ------------------------------------------------
 builder.Services.AddScoped<Trion.Web.Services.ThemeState>();
-builder.Services.AddMudServices();
+builder.Services.AddMudServices(config =>
+{
+    // Toasts: one small pill near the bottom at a time (see css/trion/mudblazor.css)
+    config.SnackbarConfiguration.PositionClass          = MudBlazor.Defaults.Classes.Position.BottomCenter;
+    config.SnackbarConfiguration.MaxDisplayedSnackbars  = 1;
+    config.SnackbarConfiguration.PreventDuplicates      = true;
+    config.SnackbarConfiguration.ShowCloseIcon          = false;
+    config.SnackbarConfiguration.VisibleStateDuration   = 4000;
+    config.SnackbarConfiguration.ShowTransitionDuration = 220;
+    config.SnackbarConfiguration.HideTransitionDuration = 160;
+});
+
+// -- Plugin-facing service contracts (Trion.Plugins.Sdk) --------------------
+// Adapters so plugins built against the Sdk package -- possibly in a separate
+// repo -- never depend on Trion.Core/Trion.Web internals directly.
+// (The wrapped services themselves are registered above, in their own blocks.)
+builder.Services.AddScoped<IThemeState, Trion.Web.Services.PluginThemeStateAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Notifications.IPushNotifier, Trion.Web.Services.PluginPushNotifierAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Settings.IPluginSettings, Trion.Web.Services.PluginSettingsAdapter>();
+// Module background tasks (PluginBackgroundTask): started with their module, stopped with it
+builder.Services.AddSingleton<Trion.Web.Services.ModuleTaskRunner>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<Trion.Web.Services.ModuleTaskRunner>());
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Monitoring.IMetricsChannelAccessor,
+    Trion.Web.Services.PluginMetricsAccessorAdapter>();
+builder.Services.AddSingleton<IGlobalLocalizer>(sp => sp.GetRequiredService<GlobalLocalizer>());
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Orchestration.IServerOrchestrator,
+    Trion.Web.Services.PluginServerOrchestratorAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Orchestration.ICustomServers,
+    Trion.Web.Services.PluginCustomServersAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Repack.IRepackBuilder,
+    Trion.Web.Services.PluginRepackBuilderAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Ddns.IDdnsUpdater,
+    Trion.Web.Services.PluginDdnsUpdaterAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Emulator.IFeatureGate,
+    Trion.Web.Services.PluginFeatureGateAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Repack.IRepackInstaller,
+    Trion.Web.Services.PluginRepackInstallerAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Repack.IRepackManager,
+    Trion.Web.Services.PluginRepackManagerAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Phoenix.IPhoenixContent,
+    Trion.Core.Services.Phoenix.PhoenixContentService>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Logging.IHostEventLog,
+    Trion.Web.Services.PluginHostEventLogAdapter>();
+builder.Services.AddSingleton<Trion.Core.Database.Accounts.EmulatorAuthDatabase>();
+builder.Services.AddSingleton<Trion.Core.Database.Accounts.EmulatorDbSettingsStore>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Database.IEmulatorDatabase,
+    Trion.Web.Services.PluginEmulatorDatabaseAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Network.INetworkInfo,
+    Trion.Core.Services.Network.NetworkInfoService>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Infrastructure.IInfrastructureServices,
+    Trion.Web.Services.PluginInfrastructureAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Network.IFirewall,
+    Trion.Web.Services.PluginFirewallAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Security.IFail2ban,
+    Trion.Web.Services.PluginFail2banAdapter>();
+// The language of the person looking, for modules, and the host's own lookups of a module's titles
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Localization.ITrionLanguage, Trion.Web.Services.TrionLanguage>();
+builder.Services.AddSingleton<Trion.Web.Services.PluginLabels>();
+// The game servers on this machine and Trion's MySQL login (their databases are the Database Access module's)
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Game.IGameServers, Trion.Web.Services.PluginGameServersAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Orchestration.IServerConfigs, Trion.Web.Services.PluginServerConfigsAdapter>();   // Server Control's configuration editor (SDK 2.11)
+// A module's website for outside visitors behind nginx (the players' site): the host writes nginx's side of it
+builder.Services.AddSingleton<Trion.Web.Services.PluginPublicSiteAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Web.IPublicSite>(sp => sp.GetRequiredService<Trion.Web.Services.PluginPublicSiteAdapter>());
+builder.Services.AddHostedService<Trion.Web.Services.PublicSiteStartup>();
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
+
+// Keys for the sign-in cookie (and protected storage), kept with Trion's data so a
+// restart or update doesn't sign everyone out; encrypted with DPAPI on Windows
+{
+    var keyDir = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(dbPath)!, "keys"));
+    var dp = builder.Services.AddDataProtection()
+        .SetApplicationName("Trion.Web")
+        .PersistKeysToFileSystem(keyDir);
+    if (OperatingSystem.IsWindows()) dp.ProtectKeysWithDpapi(protectToLocalMachine: true);
+}
 
 // -- Localization -----------------------------------------------------------
 builder.Services.AddLocalization(options => options.ResourcesPath = "Localization/Resources");
@@ -221,7 +479,7 @@ builder.Services.AddSingleton<GlobalLocalizer>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddControllers();
 
-var supportedCultures = new[] { "en", "de", "ro" };
+var supportedCultures = Trion.Web.Services.TrionLanguage.All;   // what modules are told too (ITrionLanguage)
 builder.Services.Configure<RequestLocalizationOptions>(options =>
 {
     options.DefaultRequestCulture = new RequestCulture("en");
@@ -243,12 +501,33 @@ var app = builder.Build();
     await SettingsMigrations.RunAsync(startupConn);
 }
 
+// -- Phoenix backend: the server named by the install's configuration ----------------
+// Phoenix:Host (appsettings, or Phoenix__Host in the environment); for a test server Phoenix:Backend=beta with
+// Phoenix:BetaHost. Nothing in the UI chooses it. See docs/SETUP.md.
+{
+    Trion.Core.Constants.PhoenixBackend.Use(app.Configuration["Phoenix:Backend"], app.Configuration["Phoenix:BetaHost"], app.Configuration["Phoenix:Host"]);
+    if (!Trion.Core.Constants.PhoenixBackend.IsConfigured)
+        app.Logger.LogWarning("No Phoenix server is set (Phoenix:Host): the module store, repacks, updates and accounts are unavailable. See docs/SETUP.md.");
+    if (Trion.Core.Constants.PhoenixBackend.IsBeta)
+        app.Logger.LogWarning("Using the BETA Phoenix backend: {Host}", Trion.Core.Constants.PhoenixBackend.Host);
+}
+
 // -- Ensure bootstrap admin account exists (only after setup is complete) ---
 {
     var settings     = app.Services.GetRequiredService<ISettingsRepository>();
     var setupService = app.Services.CreateScope().ServiceProvider.GetRequiredService<SetupService>();
     if (await setupService.IsCompletedAsync())
+    {
         await BootstrapAccount.EnsureCreatedAsync(settings);
+
+        // Older installs kept the Agent HMAC key backup in plain text in settings -- move it
+        await AgentKeyBackup.GetAsync(settings, app.Services.GetRequiredService<ISecretStore>());
+
+        // Fire-and-forget: refresh the in-memory guest key (if no real account is
+        // linked) without making server startup depend on Phoenix being reachable.
+        var phoenixIdentity = app.Services.GetRequiredService<Trion.Core.Auth.PhoenixIdentityService>();
+        _ = phoenixIdentity.InitializeAsync();
+    }
 }
 
 // -- Patch JWT key resolver with the real RSA public key from TokenService --
@@ -279,7 +558,14 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+// Redirect to HTTPS only when Trion listens on an HTTPS address too (development). An installed Trion listens on HTTP
+// only (localhost:57001, or behind nginx), where the middleware cannot redirect anywhere and only logs "Failed to
+// determine the https port for redirect". Read at the first request, when the addresses are known.
+var listensOnHttps = new Lazy<bool>(() =>
+    app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>()
+        .Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>()?.Addresses
+        .Any(a => a.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) == true);
+app.UseWhen(_ => listensOnHttps.Value, https => https.UseHttpsRedirection());
 app.UseStaticFiles();
 app.UseRouting();
 app.UseMiddleware<SetupGateMiddleware>();
@@ -288,20 +574,30 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 app.UseMiddleware<AuditMiddleware>();
-app.MapStaticAssets();
+app.MapStaticAssets().AllowAnonymous();
 
 // -- API endpoints ----------------------------------------------------------
 app.MapControllers();
 Trion.Web.Api.MetricsEndpoints.MapMetricsEndpoints(app);
 Trion.Web.Api.AuthEndpoints.MapAuthEndpoints(app);
+Trion.Web.Auth.SignInEndpoints.MapSignInEndpoints(app);
 Trion.Web.Api.ServerControlEndpoints.MapServerControlEndpoints(app);
+Trion.Web.Api.UploadEndpoints.MapUploadEndpoints(app);
+Trion.Web.Api.WindowEndpoints.MapWindowEndpoints(app);
 
 // -- Plugin endpoints -------------------------------------------------------
-foreach (var plugin in pluginLoader.Plugins)
-    plugin.MapEndpoints(app);
+// A data source of their own, so modules installed later can add (and remove) theirs
+pluginEndpoints.Attach(app.Services);
+((IEndpointRouteBuilder)app).DataSources.Add(pluginEndpoints);
+foreach (var (path, plugin) in startupPlugins)
+    pluginEndpoints.Map(path, plugin);
 
 // -- Blazor -----------------------------------------------------------------
+// Pages are open at the HTTP level so the login page can become interactive; SignInGate
+// (Routes.razor) keeps every page but Login, Setup and Error behind the sign-in, and the
+// circuit carries the cookie's user
 app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode();
+    .AddInteractiveServerRenderMode()
+    .AllowAnonymous();
 
 app.Run();

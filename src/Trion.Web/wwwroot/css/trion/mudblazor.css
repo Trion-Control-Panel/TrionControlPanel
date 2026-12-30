@@ -1,0 +1,254 @@
+/* ==========================================================================
+   MudBlazor, restyled to the theme: buttons, cards, tables, inputs, tabs,
+   menus, dialogs, toasts, alerts, chips, progress, tooltips and the loading spinner. Modules
+   use MudBlazor directly, so this is their look too.
+   ========================================================================== */
+
+/* ==========================================================================
+   MudBlazor, restyled to the system
+   ========================================================================== */
+
+/* Buttons: pills; filled primary is the one accent action */
+.mud-button-root.mud-button {
+    border-radius: var(--radius-pill);
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 500;
+    transition: background-color var(--duration-fast) var(--ease-out),
+                filter var(--duration-fast) var(--ease-out),
+                transform var(--duration-fast) var(--ease-out);
+}
+
+.mud-button-root.mud-button:active { transform: scale(.97); }
+
+.mud-button-filled.mud-button-filled-size-medium,
+.mud-button-filled.mud-button-filled-size-large { min-height: 44px; padding-inline: var(--space-5); }
+
+.mud-button-filled { box-shadow: none !important; }
+/* Primary buttons carry the login button's metal sheen */
+.mud-button-filled.mud-button-filled-primary {
+    background-image: linear-gradient(180deg, color-mix(in srgb, white 22%, transparent), transparent 50%, color-mix(in srgb, black 14%, transparent));
+}
+.mud-button-filled:hover { filter: brightness(1.08); }
+/* Disabled: flat and quiet, no sheen over the grey */
+.mud-button-filled.mud-button-root:disabled {
+    background-image: none;
+    background-color: transparent !important;
+    border: 1px solid var(--border);
+    color: var(--text-muted) !important;
+}
+
+.mud-button-outlined {
+    border-color: var(--border-bright) !important;
+}
+
+.mud-button-outlined:hover { background: var(--bg-hover) !important; }
+
+.mud-icon-button { border-radius: var(--radius-pill); }
+
+/* Content surfaces: solid cards */
+.mud-paper:not(.mud-popover):not(.mud-dialog):not(.mud-snackbar):not(.mud-appbar):not(.mud-drawer),
+.mud-card {
+    border-radius: var(--radius) !important;
+    background-color: var(--bg-card);
+}
+
+.mud-paper-outlined,
+.mud-card.mud-paper-outlined,
+.mud-table-outlined,
+.mud-simple-table.mud-table-outlined {
+    border-color: var(--border) !important;
+}
+
+.mud-elevation-1, .mud-elevation-2, .mud-elevation-3, .mud-elevation-4 {
+    box-shadow: none;
+    border: 1px solid var(--border);
+}
+
+.mud-card-header { padding: var(--space-4) var(--space-5) var(--space-2); }
+.mud-card-content { padding: var(--space-2) var(--space-5); }
+.mud-card-actions { padding: var(--space-3) var(--space-5) var(--space-4); gap: var(--space-2); }
+
+/* Tables */
+.mud-simple-table table th {
+    font-size: var(--text-xs);
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    font-weight: 500;
+    color: var(--text-muted);
+}
+
+.mud-simple-table table td,
+.mud-simple-table table th { border-bottom-color: var(--border) !important; }
+
+.mud-simple-table { overflow-x: auto; }
+
+/* Inputs: rounded, control fill, accent focus */
+.mud-input.mud-input-outlined {
+    border-radius: var(--radius);
+    background: var(--glass-control);
+}
+
+.mud-input-outlined-border {
+    border-radius: var(--radius) !important;
+    border-color: var(--glass-rim) !important;
+}
+
+.mud-input.mud-input-outlined:hover .mud-input-outlined-border { border-color: var(--border-bright) !important; }
+
+.mud-input.mud-input-outlined.mud-focused .mud-input-outlined-border {
+    border-color: var(--accent) !important;
+    border-width: 2px !important;
+}
+
+/* Tabs: a segmented pill group */
+.mud-tabs-tabbar {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--glass-control) !important;
+    border: 1px solid var(--glass-rim);
+}
+
+.mud-tabs.mud-tabs-rounded,
+.mud-tabs .mud-tabs-tabbar-outlined { border-radius: var(--radius-pill); }
+/* MudBlazor's own .mud-tabs-tabbar / .mud-tabs-rounded rules win over the ones above: as wide as its tabs, a pill */
+.mud-tabs > .mud-tabs-tabbar { display: inline-flex; align-self: flex-start; width: fit-content; max-width: 100%; }
+.mud-tabs > .mud-tabs-tabbar.mud-tabs-rounded { border-radius: var(--radius-pill); }
+
+.mud-tabs-tabbar .mud-tabs-tabbar-inner { min-height: 40px; }
+
+.mud-tabs-tabbar .mud-tab {
+    min-height: 36px;
+    min-width: 0;
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-pill);
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 500;
+    color: var(--text-secondary);
+    transition: background-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.mud-tabs-tabbar .mud-tab:hover { background: var(--glass-control); }
+
+.mud-tabs-tabbar .mud-tab.mud-tab-active {
+    background: var(--bg-card);
+    color: var(--text-primary);
+    box-shadow: 0 1px 3px var(--glass-shade);
+}
+
+.mud-tabs-tabbar .mud-tab.mud-tab-active .mud-icon-root { color: var(--accent); }
+.mud-tab-slider { display: none; }
+
+.mud-tabs-panels {
+    background: transparent !important;
+    border: 0 !important;
+}
+
+/* Popovers & menus (glass) */
+.mud-popover.mud-popover-open {
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.mud-list-item {
+    border-radius: var(--radius-sm);
+}
+
+/* Dialogs: glass panel over a dimmed, unblurred backdrop */
+.mud-dialog {
+    border-radius: var(--radius-lg) !important;
+    overflow: hidden;
+}
+
+.mud-overlay-dialog .mud-overlay-scrim,
+.mud-overlay .mud-overlay-scrim.mud-overlay-dark {
+    background-color: var(--backdrop) !important;
+    -webkit-backdrop-filter: none !important;
+            backdrop-filter: none !important;
+}
+
+/* Toasts: one small glass pill near the bottom */
+.mud-snackbar {
+    border-radius: var(--radius-pill) !important;
+    min-height: 44px;
+    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4) !important;
+    font-size: var(--text-sm);
+    background-color: var(--glass-solid) !important;
+}
+
+.mud-snackbar .mud-snackbar-icon { color: var(--accent); }
+.mud-snackbar.mud-alert-filled-success .mud-snackbar-icon,
+.mud-snackbar.mud-alert-text-success .mud-snackbar-icon { color: var(--success); }
+.mud-snackbar.mud-alert-filled-error .mud-snackbar-icon,
+.mud-snackbar.mud-alert-text-error .mud-snackbar-icon { color: var(--danger); }
+.mud-snackbar.mud-alert-filled-warning .mud-snackbar-icon,
+.mud-snackbar.mud-alert-text-warning .mud-snackbar-icon { color: var(--warning); }
+.mud-snackbar .mud-snackbar-content-message { color: var(--text-primary); }
+
+/* Alerts: soft washes, never big fills */
+.mud-alert {
+    border-radius: var(--radius) !important;
+    font-size: var(--text-sm);
+}
+
+.mud-alert.mud-alert-filled-success,
+.mud-alert.mud-alert-filled-error,
+.mud-alert.mud-alert-filled-warning,
+.mud-alert.mud-alert-filled-info {
+    background: var(--accent-soft) !important;
+    color: var(--text-primary) !important;
+}
+
+/* A security warning must not look like the accent: a danger wash (Layout/PhpAdvisoryBanner) */
+.mud-alert.mud-alert-filled-error.tg-alert-danger {
+    background: color-mix(in srgb, var(--danger) 16%, transparent) !important;
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+}
+.tg-alert-danger .mud-alert-icon { color: var(--danger) !important; }
+
+/* The palette's Secondary is the accent itself: as text it is a quiet neutral */
+.mud-typography.mud-secondary-text,
+.mud-input-helper-text,
+.mud-link.mud-secondary-text { color: var(--text-secondary) !important; }
+
+/* Chips: small and quiet */
+.mud-chip { border-radius: var(--radius-pill); font-size: var(--text-xs); }
+
+/* Progress bars: thin and rounded */
+.mud-progress-linear { border-radius: var(--radius-pill); }
+
+/* Tooltips */
+.mud-tooltip {
+    border-radius: var(--radius-sm);
+    font-size: var(--text-xs);
+}
+
+/* -- Loading: every indeterminate MudProgressCircular (host and modules) is drawn as the
+   hearthstone of the reconnect box: a turning rune ring around a floating stone with a
+   spiral rune, in the spinner's own color. ---------------------------------------------- */
+.mud-progress-circular.mud-progress-indeterminate {
+    --hs-ring:  url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22 fill=%22none%22 stroke=%22black%22 stroke-width=%225%22 stroke-linecap=%22round%22%3E%3Ccircle cx=%2250%22 cy=%2250%22 r=%2245%22 stroke-dasharray=%2258 12.7%22/%3E%3Cpath d=%22M50,3 V12%22 transform=%22rotate(0 50 50)%22/%3E%3Cpath d=%22M50,3 V12%22 transform=%22rotate(90 50 50)%22/%3E%3Cpath d=%22M50,3 V12%22 transform=%22rotate(180 50 50)%22/%3E%3Cpath d=%22M50,3 V12%22 transform=%22rotate(270 50 50)%22/%3E%3C/svg%3E");
+    --hs-stone: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22 fill=%22none%22 stroke=%22black%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Cg transform=%22translate(50 50) scale(1.25) translate(-50 -50)%22%3E%3Cpath d=%22M50,24 C63,24 72,33 72,47 C72,63 62,76 50,76 C38,76 28,63 28,47 C28,33 37,24 50,24 Z%22 fill=%22black%22 fill-opacity=%22.22%22 stroke-width=%224.5%22/%3E%3Cpath d=%22M50.0,51.0 L50.1,50.7 L50.3,50.6 L50.6,50.5 L50.9,50.5 L51.3,50.7 L51.6,51.1 L51.7,51.6 L51.7,52.2 L51.5,52.8 L51.0,53.4 L50.4,53.8 L49.5,54.1 L48.6,54.1 L47.7,53.8 L46.8,53.2 L46.1,52.3 L45.6,51.2 L45.4,50.0 L45.6,48.7 L46.3,47.4 L47.2,46.3 L48.6,45.5 L50.1,45.0 L51.8,45.0 L53.5,45.5 L55.1,46.5 L56.3,47.9 L57.2,49.7 L57.5,51.7 L57.3,53.8 L56.5,55.8 L55.1,57.6 L53.2,59.0 L50.9,59.8 L48.5,60.0 L46.0,59.5 L43.7,58.3 L41.7,56.4 L40.3,54.1 L39.6,51.3 L39.6,48.5 L40.5,45.6 L42.1,43.1 L44.4,41.0 L47.3,39.6 L50.5,39.0 L53.8,39.4%22 stroke-width=%224.5%22/%3E%3C/g%3E%3C/svg%3E");
+}
+.mud-progress-circular.mud-progress-indeterminate { animation: none; }   /* MudBlazor turns the whole element */
+.mud-progress-circular.mud-progress-indeterminate > .mud-progress-circular-svg { visibility: hidden; }
+.mud-progress-circular.mud-progress-indeterminate::before,
+.mud-progress-circular.mud-progress-indeterminate::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: currentColor;
+    -webkit-mask: var(--hs-ring) center / contain no-repeat;
+            mask: var(--hs-ring) center / contain no-repeat;
+    animation: lb-spin 2.4s linear infinite;
+}
+.mud-progress-circular.mud-progress-indeterminate::after {
+    -webkit-mask-image: var(--hs-stone);
+            mask-image: var(--hs-stone);
+    filter: drop-shadow(0 0 3px currentColor);
+    animation: hs-float 1.6s var(--ease-in-out) infinite;
+}
+@keyframes hs-float { 50% { transform: translateY(-6%); opacity: .7; } }

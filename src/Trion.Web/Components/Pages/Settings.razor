@@ -1,0 +1,383 @@
+@page "/settings"
+@using Trion.Core.Plugins
+@using Trion.Web.Services
+@implements IDisposable
+
+@inject UpdatePreferencesStore   Prefs
+@inject UpdateStatusService      Status
+@inject ModuleAutoUpdateWorker   ModuleUpdater
+@inject PluginInstaller          Installer
+@inject PluginLoader             Loader
+@inject ISnackbar                Snackbar
+@inject PluginNavRegistry        Registry
+@inject Trion.Web.Services.PluginLabels Labels
+
+<PageTitle>Settings - Trion</PageTitle>
+
+<PageHeader Eyebrow="Trion" Title="Settings" Helper="Updates, notifications, and the settings of your modules." />
+
+@* Every page once: Trion's own, then the modules' pages, one group after another
+   (PluginSettingsTab.Group). ?tab=<key> names the open page; plain /settings opens the first. *@
+<RailPages Label="Settings pages" Items="RailItems" CurrentKey="@_current?.Key" Href="@(k => $"settings?tab={k}")">
+        @switch (_current?.Key)
+        {
+            case "updates":
+
+
+        @if (_prefs is null)
+        {
+            <div aria-busy="true" aria-label="Loading update settings">
+                <div class="tg-skeleton tg-skeleton--line" style="width:30%;"></div>
+                <div class="tg-skeleton tg-skeleton--card mb-4"></div>
+                <div class="tg-skeleton tg-skeleton--row"></div>
+                <div class="tg-skeleton tg-skeleton--row"></div>
+                <div class="tg-skeleton tg-skeleton--row"></div>
+            </div>
+        }
+        else
+        {
+            <div class="tg-set-stack">
+            <TrionWebUpdateCard />
+
+            <SettingsCard Title="How Trion Control Panel updates" Icon="@Icons.Material.Filled.Tune">
+                <MudGrid Spacing="3">
+                    <MudItem xs="12" md="6">
+                        <MudRadioGroup T="UpdateMode" @bind-Value="_trionMode">
+                            <MudRadio Value="UpdateMode.Automatic" Color="Color.Primary">
+                                <b>Automatic</b> – install new versions by itself
+                            </MudRadio>
+                            <MudRadio Value="UpdateMode.NotifyOnly" Color="Color.Primary">
+                                <b>Notify only</b> – check, and I click Update
+                            </MudRadio>
+                            <MudRadio Value="UpdateMode.Manual" Color="Color.Primary">
+                                <b>Manual</b> – only when I click Check now
+                            </MudRadio>
+                        </MudRadioGroup>
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudSelect T="string" @bind-Value="_channel" Label="Channel" Variant="Variant.Outlined" Class="mb-3"
+                                   HelperText="Early access: get new versions of Trion before everyone else.">
+                            <MudSelectItem Value="@("stable")">Stable</MudSelectItem>
+                            <MudSelectItem Value="@("beta")">Early access</MudSelectItem>
+                        </MudSelect>
+                        @if (_trionMode == UpdateMode.Automatic)
+                        {
+                            <MudSelect T="int" @bind-Value="_installHour" Label="Install at" Variant="Variant.Outlined"
+                                       HelperText="Installing restarts Trion Control Panel for about a minute.">
+                                <MudSelectItem Value="-1">As soon as it is found</MudSelectItem>
+                                @for (var h = 0; h < 24; h++)
+                                {
+                                    var hour = h;
+                                    <MudSelectItem Value="hour">@($"{hour:00}:00")</MudSelectItem>
+                                }
+                            </MudSelect>
+                        }
+                    </MudItem>
+                </MudGrid>
+            </SettingsCard>
+
+            <SettingsCard Title="Modules" Icon="@Icons.Material.Filled.Extension"
+                          Helper="@ModulesHelper">
+                <Actions>
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Refresh"
+                               Disabled="_checkingModules" OnClick="CheckModulesAsync">
+                        @(_checkingModules ? "Checking..." : "Check now")
+                    </MudButton>
+                </Actions>
+                <ChildContent>
+            <MudRadioGroup T="UpdateMode" @bind-Value="_modulesMode" Class="mb-3">
+                <MudRadio Value="UpdateMode.Automatic" Color="Color.Primary">
+                    <b>Automatic</b> – download new versions by themselves
+                </MudRadio>
+                <MudRadio Value="UpdateMode.NotifyOnly" Color="Color.Primary">
+                    <b>Notify only</b> – check, and I click Update
+                </MudRadio>
+                <MudRadio Value="UpdateMode.Manual" Color="Color.Primary">
+                    <b>Manual</b> – only when I click Check now
+                </MudRadio>
+            </MudRadioGroup>
+
+            <MudSelect T="string" @bind-Value="_modulesChannel" Label="Module channel" Variant="Variant.Outlined"
+                       Class="mb-3" Style="max-width:320px;"
+                       HelperText="Early access: get a module's new version before everyone else, while it is newer than the stable one.">
+                <MudSelectItem Value="@("stable")">Stable</MudSelectItem>
+                <MudSelectItem Value="@("beta")">Early access</MudSelectItem>
+            </MudSelect>
+
+            @if (_modules.Count > 0)
+            {
+                <MudSimpleTable Dense="true" Outlined="true">
+                    <thead>
+                        <tr>
+                            <th>Module</th>
+                            <th>Installed</th>
+                            <th>Available</th>
+                            @if (_modulesMode == UpdateMode.Automatic)
+                            {
+                                <th>Update automatically</th>
+                            }
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var m in _modules)
+                        {
+                            var update = Status.ModuleUpdates.FirstOrDefault(u => u.Slug.Equals(m.Slug, StringComparison.OrdinalIgnoreCase));
+                            <tr>
+                                <td>@m.Name</td>
+                                <td>@(m.Version ?? "?")@(m.Channel == "beta" ? " (early access)" : "")</td>
+                                <td>
+                                    @if (update is null) { <span>–</span> }
+                                    else if (!update.Compatible) { <span title="Needs a newer Trion Control Panel">v@(update.NewVersion) (update Trion first)</span> }
+                                    else { <b>v@(update.NewVersion)</b> }
+                                </td>
+                                @if (_modulesMode == UpdateMode.Automatic)
+                                {
+                                    <td>
+                                        <MudSwitch T="bool" Color="Color.Primary"
+                                                   Value="@(!_excluded.Contains(m.Slug))"
+                                                   ValueChanged="@(v => ToggleExcluded(m.Slug, v))" />
+                                    </td>
+                                }
+                                <td style="text-align:right;">
+                                    @if (update is { Compatible: true })
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Warning"
+                                                   Disabled="@(_updatingSlug is not null)"
+                                                   OnClick="@(() => UpdateModuleAsync(update.Slug))">
+                                            @(_updatingSlug == update.Slug ? "Updating..." : "Update")
+                                        </MudButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            }
+            else
+            {
+                <EmptyState Compact="true" Text="No modules yet. Once you install some, you can choose how each one updates here.">
+                    <a class="tg-link" href="modules?tab=browse">Browse modules</a>
+                </EmptyState>
+            }
+                </ChildContent>
+            </SettingsCard>
+
+            <SettingsCard Title="Checking for updates" Icon="@Icons.Material.Filled.Schedule"
+                          Helper="How often Trion looks for new versions, for Automatic and Notify only.">
+                <MudSelect T="int" @bind-Value="_interval" Label="Check every" Variant="Variant.Outlined"
+                           Style="max-width:240px;">
+                    @foreach (var hours in UpdatePreferences.IntervalChoices)
+                    {
+                        <MudSelectItem Value="hours">@(hours == 1 ? "1 hour" : $"{hours} hours")</MudSelectItem>
+                    }
+                </MudSelect>
+            </SettingsCard>
+
+            <div class="tg-set-save">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Save"
+                           Disabled="_saving" OnClick="SaveAsync">
+                    Save
+                </MudButton>
+            </div>
+            </div>
+        }
+
+                break;
+            case "notifications":
+                <NotificationSettings />
+                break;
+            case "appearance":
+                <AppearanceSettings />
+                break;
+            default:
+                if (_current?.Component is not null)
+                {
+                    <DynamicComponent @key="_current.Key" Type="_current.Component" />
+                }
+                break;
+        }
+</RailPages>
+
+@code {
+    private sealed record InstalledRow(string Slug, string Name, string? Version, string? Channel = null);
+
+    private UpdatePreferences?   _prefs;
+    private UpdateMode           _trionMode;
+    private string               _channel = "stable";
+    private string               _modulesChannel = "stable";
+    private int                  _installHour;
+    private UpdateMode           _modulesMode;
+    private int                  _interval;
+    private HashSet<string>      _excluded = new(StringComparer.OrdinalIgnoreCase);
+    private List<InstalledRow>   _modules  = [];
+    private bool                 _saving;
+    private bool                 _checkingModules;
+    private string?              _updatingSlug;
+
+    /// <summary>One entry in the sidebar.</summary>
+    /// <param name="Group">The group's English name: what pages are grouped by.</param>
+    /// <param name="Caption">The group's name as shown (a module's group in the viewer's language); null = Group.</param>
+    private sealed record SettingsPage(string Key, string Label, string Icon, string Group, Type? Component, int Order, int Badge = 0,
+        string? Caption = null);
+
+    private SettingsPage? _current;   // null only before the first Resolve
+
+    private IReadOnlyList<SettingsPage> Pages =>
+    [
+        new("updates", "Updates", Icons.Material.Filled.SystemUpdate, "Trion", null, 0, Status.UpdateCount),
+        new("notifications", "Notifications", Icons.Material.Filled.Notifications, "Trion", null, 1),
+        new("appearance", "Appearance", Icons.Material.Filled.Palette, "Trion", null, 2),
+        new("storage", "Trion's database", Icons.Material.Filled.Storage, "Trion", typeof(Trion.Web.Components.Shared.StorageSettings), 3),
+        .. Registry.SettingsTabs.Select(t => new SettingsPage(t.Key.ToLowerInvariant(), Labels.Of(t, t.Label), t.Icon, t.Group ?? "Modules", t.Component, t.Order,
+            Caption: Labels.Of(t, t.Group))),
+    ];
+
+    /// <summary>Trion first, then module groups in the order of their first page, "Modules" last.</summary>
+    private IEnumerable<IGrouping<string, SettingsPage>> Groups =>
+        Pages.GroupBy(p => p.Group)
+             .OrderBy(g => g.Key == "Trion" ? 0 : g.Key == "Modules" ? 2 : 1)
+             .ThenBy(g => g.Min(p => p.Order))
+             .Select(g => new Grouping(g.Key, g.OrderBy(p => p.Order).ThenBy(p => p.Label).ToList()));
+
+    /// <summary>The rail, in group order; a group other than Trion's own or "Modules" heads its pages.</summary>
+    private IReadOnlyList<RailPages.Page> RailItems =>
+        Groups.SelectMany(g => g.Select(p => new RailPages.Page(p.Key, p.Label, p.Icon, g.Key,
+            g.Key is "Trion" or "Modules" ? null : g.First().Caption ?? g.Key, p.Badge))).ToList();
+
+    private sealed class Grouping(string key, List<SettingsPage> items) : IGrouping<string, SettingsPage>
+    {
+        public string Key => key;
+        public IEnumerator<SettingsPage> GetEnumerator() => items.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
+    }
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+
+    protected override void OnParametersSet() => Resolve();
+
+    /// <summary>The page named by ?tab=; an old group key ("infrastructure") opens its first
+    /// page, and no (or an unknown) ?tab= the first page, so one is always open.</summary>
+    private void Resolve()
+    {
+        var q = TabQuery?.ToLowerInvariant() ?? "";
+        var pages = Pages;
+        _current = pages.FirstOrDefault(p => p.Key == q)
+                ?? pages.Where(p => p.Key.StartsWith(q + "-", StringComparison.Ordinal)).OrderBy(p => p.Order).FirstOrDefault()
+                ?? pages[0];
+    }
+
+
+    protected override async Task OnInitializedAsync()
+    {
+        Status.Changed   += OnStatusChanged;
+        Registry.Changed += OnModulesChanged;
+
+        _prefs       = await Prefs.GetAsync();
+        _trionMode   = _prefs.TrionMode;
+        _channel     = _prefs.TrionChannel;
+        _installHour = _prefs.TrionInstallHour;
+        _modulesMode = _prefs.ModulesMode;
+        _modulesChannel = _prefs.ModulesChannel;
+        _interval    = UpdatePreferences.IntervalChoices.Contains(_prefs.CheckIntervalHours) ? _prefs.CheckIntervalHours : 6;
+        _excluded    = new HashSet<string>(_prefs.ModulesExcluded, StringComparer.OrdinalIgnoreCase);
+        LoadModules();
+    }
+
+    /// <summary>Installed store modules, named after the loaded plugin when there is one.</summary>
+    private void LoadModules()
+    {
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in Loader.Manifests)
+            names[Installer.SlugOfFile(m.AssemblyPath) ?? Path.GetFileNameWithoutExtension(m.AssemblyPath)] = m.Name;
+
+        _modules = Installer.GetStatuses()
+            .Where(kv => kv.Value.State is ModuleInstallState.Installed or ModuleInstallState.PendingInstall)
+            .Select(kv => new InstalledRow(kv.Key,
+                Status.ModuleUpdates.FirstOrDefault(u => u.Slug.Equals(kv.Key, StringComparison.OrdinalIgnoreCase))?.Name
+                    ?? names.GetValueOrDefault(kv.Key) ?? kv.Key,
+                kv.Value.InstalledVersion, kv.Value.InstalledChannel))
+            .OrderBy(r => r.Name)
+            .ToList();
+    }
+
+    private string ModulesHelper =>
+        "Updates are downloaded and verified, then applied the next time Trion Control Panel restarts." +
+        (Status.ModulesCheckedAt is { } at ? $" Last checked {at.ToLocalTime():g}." : "");
+
+    private void ToggleExcluded(string slug, bool autoUpdate)
+    {
+        if (autoUpdate) _excluded.Remove(slug);
+        else            _excluded.Add(slug);
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            await Prefs.SaveAsync(_prefs! with
+            {
+                TrionMode          = _trionMode,
+                TrionChannel       = _channel,
+                TrionInstallHour   = _installHour,
+                ModulesMode        = _modulesMode,
+                ModulesChannel     = _modulesChannel,
+                ModulesExcluded    = [.. _excluded],
+                CheckIntervalHours = _interval,
+            });
+            var channelChanged = _prefs!.ModulesChannel != _modulesChannel;
+            _prefs = await Prefs.GetAsync();
+            Snackbar.Add("Update settings saved.", Severity.Success);
+            // Show what the other channel offers right away
+            if (channelChanged) await CheckModulesAsync();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Could not save: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task CheckModulesAsync()
+    {
+        _checkingModules = true;
+        StateHasChanged();
+        var updates = await ModuleUpdater.CheckOnlyAsync();
+        _checkingModules = false;
+        LoadModules();
+        Snackbar.Add(updates.Count == 0 ? "All modules are up to date." : $"{updates.Count} module update(s) available.",
+            updates.Count == 0 ? Severity.Success : Severity.Info);
+    }
+
+    private async Task UpdateModuleAsync(string slug)
+    {
+        _updatingSlug = slug;
+        StateHasChanged();
+        var error = await ModuleUpdater.UpdateModuleAsync(slug);
+        _updatingSlug = null;
+        LoadModules();
+        if (error is null) Snackbar.Add("Module updated.", Severity.Success);
+        else               Snackbar.Add($"Update failed: {error}", Severity.Error);
+    }
+
+    private void OnStatusChanged() => InvokeAsync(StateHasChanged);
+
+    // A module with a Settings tab was installed or removed
+    private void OnModulesChanged() => InvokeAsync(() =>
+    {
+        Resolve();
+        StateHasChanged();
+    });
+
+    public void Dispose()
+    {
+        Status.Changed   -= OnStatusChanged;
+        Registry.Changed -= OnModulesChanged;
+    }
+}

@@ -4,17 +4,26 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Version comes from the repo-root VERSION file (RELEASE.FEATURES.BUGFIXES.BUILD,
+         see CLAUDE.md) so a normal build always embeds the current version: no
+         separate packaging step required for self-update's version check to work. -->
+    <TrionVersionFile>$(MSBuildThisFileDirectory)..\..\VERSION</TrionVersionFile>
+    <Version Condition="Exists('$(TrionVersionFile)')">$([System.IO.File]::ReadAllText('$(TrionVersionFile)').Trim())</Version>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.9" />
-    <PackageReference Include="MudBlazor" Version="9.6.0" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageReference Include="MudBlazor" Version="9.11.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Trion.Core\Trion.Core.csproj" />
     <ProjectReference Include="..\Trion.Platform\Trion.Platform.csproj" />
     <ProjectReference Include="..\Trion.UI\Trion.UI.csproj" />
+    <ProjectReference Include="..\Trion.Plugins.Sdk\Trion.Plugins.Sdk.csproj" />
   </ItemGroup>
 
 </Project>

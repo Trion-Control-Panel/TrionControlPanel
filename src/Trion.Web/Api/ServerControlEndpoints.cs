@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http.HttpResults;
 using Trion.Core.Abstractions.Services;
+using Trion.Core.Services.Orchestration;
 
 namespace Trion.Web.Api;
 
@@ -9,13 +10,23 @@ public static class ServerControlEndpoints
     {
         var group = app.MapGroup("/api/server")
             .WithTags("Server Control")
-            .RequireAuthorization("RequireGmLevel2");
+            .RequireAuthorization("RequireGmLevel2")
+            // A change needs an API token or this header: another site's page can send neither
+            // (a header needs a CORS preflight it does not get), so the sign-in cookie alone is not enough.
+            .AddEndpointFilter(async (inv, next) =>
+            {
+                var req = inv.HttpContext.Request;
+                var changes = !HttpMethods.IsGet(req.Method) && !HttpMethods.IsHead(req.Method);
+                var ok = !changes
+                    || req.Headers.Authorization.ToString().StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                    || req.Headers["X-Trion-Api"] == "1";
+                return ok ? await next(inv) : Results.StatusCode(StatusCodes.Status403Forbidden);
+            });
 
-        // POST /api/server/{id}/start  -- body: EmulatorProfile JSON
+        // POST /api/server/{id}/start  -- the server is one Trion knows by this id; no path is taken from the caller
         group.MapPost("/{id}/start", StartServer)
             .WithName("StartServer")
-            .WithSummary("Registers and starts an emulator profile.")
-            .Accepts<EmulatorProfile>("application/json");
+            .WithSummary("Starts a server by its id.");
 
         // POST /api/server/{id}/stop
         group.MapPost("/{id}/stop", StopServer)
@@ -42,13 +53,15 @@ public static class ServerControlEndpoints
         return app;
     }
 
-    private static async Task<Ok> StartServer(
+    private static async Task<Results<Ok, NotFound>> StartServer(
         string id,
-        EmulatorProfile profile,
+        ServerProfileRegistry registry,
         IEmulatorOrchestrator orchestrator,
         CancellationToken ct)
     {
-        await orchestrator.StartAsync(profile, ct);
+        // Only what the host itself installed or registered: the program's path never comes from the request
+        if (await registry.FindAsync(id, ct) is not { } server) return TypedResults.NotFound();
+        await orchestrator.StartAsync(server.Profile, ct);
         return TypedResults.Ok();
     }
 
