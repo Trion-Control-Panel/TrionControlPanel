@@ -1,0 +1,70 @@
+@* Configuration: what Trion writes into the MySQL configuration; a restart of MySQL applies
+   it. nginx and PHP are configured in the Web Server module. *@
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+
+@if (!Infra.SupportsManagement)
+{
+    <MudAlert Severity="Severity.Info">@T("This needs a newer Trion Control Panel (SDK 2.4). Update Trion Control Panel in Settings, Updates.")</MudAlert>
+    return;
+}
+
+<CardStack>
+    <!-- MySQL ---------------------------------------------------------------------- -->
+    <SettingsCard Title="MySQL" Icon="@Icons.Material.Filled.Storage" Helper="@T("Written to my.ini. Restart MySQL to apply.")">
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="6">
+                <MudNumericField T="int" Value="_db.Port" Label="@T("Port")" Variant="Variant.Outlined" ReadOnly="true"
+                                 HelperText="@T("Repacks connect on 3306")" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" @bind-Value="_db.AllowRemote" Color="Color.Primary" Class="mt-3"
+                           Label="@(_db.AllowRemote ? T("Other computers can connect") : T("This computer only"))" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_db.MaxConnections" Label="@T("Max connections")" Variant="Variant.Outlined"
+                                 Min="0" HelperText="@T("0 = automatic")" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_db.BufferPoolMb" Label="@T("Buffer pool (MB)")" Variant="Variant.Outlined"
+                                 Min="0" HelperText="@T("0 = 40 % of RAM")" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_db.MaxPacketMb" Label="@T("Max packet (MB)")" Variant="Variant.Outlined"
+                                 Min="1" Max="1024" />
+            </MudItem>
+        </MudGrid>
+        <MudStack Row="true" Spacing="2" Class="mt-4">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy"
+                       OnClick="SaveDbAsync">@T("Save")</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt" Disabled="Busy"
+                       OnClick="RestartAsync">@T("Restart MySQL")</MudButton>
+        </MudStack>
+    </SettingsCard>
+</CardStack>
+
+@code {
+    private DbForm _db = new();
+
+    protected override void OnInitialized()
+    {
+        if (!Infra.SupportsManagement) return;
+        var d = Infra.GetDatabaseOptions();
+        _db = new DbForm { Port = d.Port, AllowRemote = d.AllowRemote, MaxConnections = d.MaxConnections, BufferPoolMb = d.BufferPoolMb, MaxPacketMb = d.MaxPacketMb };
+    }
+
+    private Task SaveDbAsync() => Run(T("MySQL settings saved. Restart MySQL to apply."), T("Could not save"), () =>
+        Infra.SaveDatabaseOptionsAsync(new DatabaseOptions(_db.Port, _db.AllowRemote, _db.MaxConnections, _db.BufferPoolMb, _db.MaxPacketMb)));
+
+    private Task RestartAsync() => Run(T("MySQL restarted."), T("Restart failed"), () => Infra.RestartAsync(InfraService.Database));
+
+    private async Task Run(string done, string failed, Func<Task> op)
+    {
+        if (await RunAsync(op, ex => Snackbar.Add($"{failed}: {ex.Message}", Severity.Error)))
+            Snackbar.Add(done, Severity.Success);
+    }
+
+    private sealed class DbForm { public int Port { get; set; } = 3306; public bool AllowRemote { get; set; } = true; public int MaxConnections { get; set; } public int BufferPoolMb { get; set; } public int MaxPacketMb { get; set; } = 512; }
+}

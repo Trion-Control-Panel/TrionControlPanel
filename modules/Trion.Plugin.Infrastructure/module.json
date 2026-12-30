@@ -1,0 +1,6 @@
+{
+  "slug": "infrastructure",
+  "name": "Infrastructure",
+  "description": "MySQL in Settings: install or switch versions and configure it. nginx and PHP are in the Web Server module.",
+  "author": "Trion"
+}

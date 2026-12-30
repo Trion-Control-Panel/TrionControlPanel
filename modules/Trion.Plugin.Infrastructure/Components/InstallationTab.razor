@@ -1,0 +1,168 @@
+@* Installation: MySQL (started and stopped from its card) and its version. nginx and PHP are
+   the Web Server module's. *@
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+@inject IDialogService          Dialogs
+
+@if (!Infra.SupportsManagement && _service is null)
+{
+    <MudAlert Severity="Severity.Info">
+        @T("Trion does not manage MySQL on this system. On Linux it needs Debian, Ubuntu, Fedora, the RHEL family or Arch, and a running Trion Agent.")
+    </MudAlert>
+    return;
+}
+
+<CardStack>
+
+<HelpText>
+    @if (_mysql?.Source is "apt" or "dnf" or "pacman")
+    {
+        @T("Installed with {0} through Trion Agent from Oracle's MySQL repository (Arch: Oracle's generic build).", _mysql.Source)
+    }
+    else
+    {
+        @T("A portable copy in Trion's folder, downloaded from cdn.mysql.com.")
+    }
+</HelpText>
+
+@if (_service is { } s)
+{
+    var state = s.Describe();
+    <SettingsCard Title="@s.DisplayName" Helper="@s.ProcessDetail()" Icon="@Icons.Material.Filled.Storage">
+        <Actions>
+            <StatusBadge State="@state.State" Text="@state.Text" />
+            @if (s.IsInstalled)
+            {
+                @if (s.IsProcessRunning)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                               Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(T("Stop"), ct => Infra.StopAsync(s.Service, ct)))">@T("Stop")</MudButton>
+                }
+                else
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PlayArrow"
+                               Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(T("Start"), ct => InfraStart.StartAsync(Infra, Dialogs, s.Service, ct)))">@T("Start")</MudButton>
+                }
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Build"
+                           Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(T("Repair"), ct => Infra.RepairAsync(s.Service, ct)))">@T("Repair")</MudButton>
+            }
+        </Actions>
+    </SettingsCard>
+}
+
+@if (_mysql is { } c)
+{
+    <SettingsCard Title="@T("{0} version", c.DisplayName)" Icon="@Icons.Material.Filled.Storage"
+                  Helper="@(c.InstalledVersion is { } v ? T("Installed: {0}", v) : T("Not installed"))">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="3">
+            <MudSelect T="string" @bind-Value="_picked" Label="@T("Version")"
+                       Variant="Variant.Outlined" Dense="true"
+                       Disabled="@(_versions is null || c.IsBusy || Busy)" AnchorOrigin="Origin.BottomLeft">
+                @foreach (var v in _versions ?? [])
+                {
+                    <MudSelectItem Value="@v.Version">
+                        @v.Version <MudText Inline="true" Typo="Typo.body2" Color="Color.Secondary"> · @v.Channel@(v.Recommended ? " · " + T("recommended") : "")</MudText>
+                    </MudSelectItem>
+                }
+            </MudSelect>
+
+            @if (_versions is null)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            }
+            else if (_versions.Count == 0)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Error">@T("Could not load the versions.")</MudText>
+            }
+
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                       StartIcon="@(c.InstalledVersion is null ? Icons.Material.Filled.Download : Icons.Material.Filled.SwapHoriz)"
+                       Disabled="@(_picked is null || InfraServiceStatusExtensions.IsInstalledVersion(_picked, c.InstalledVersion) || c.IsBusy || Busy)"
+                       OnClick="() => InstallAsync(c, _picked!)">
+                @(c.InstalledVersion is null ? T("Install") : T("Switch"))
+            </MudButton>
+            @if (c.InstalledVersion is not null)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Filled.DeleteForever"
+                           Disabled="@(c.IsBusy || Busy)" OnClick="() => RemoveAsync(c)">@T("Remove")</MudButton>
+            }
+        </MudStack>
+        @if (c.IsBusy || !string.IsNullOrWhiteSpace(c.LastMessage))
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-2">@c.LastMessage</MudText>
+        }
+        @if (c.IsBusy)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-1" />
+        }
+    </SettingsCard>
+}
+
+</CardStack>
+
+@code {
+    private InfraServiceStatus?          _service;
+    private InfraComponentInfo?          _mysql;
+    private IReadOnlyList<InfraVersion>? _versions;
+    private string?                      _picked;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Load();
+        Infra.ProgressChanged += OnProgress;
+        WhenDisposed(() => Infra.ProgressChanged -= OnProgress);
+        Every(TimeSpan.FromSeconds(3), Load);
+
+        if (!Infra.SupportsManagement) return;
+        try { _versions = await Infra.GetAvailableVersionsAsync(InfraComponent.MySql, Disposing); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { _versions = []; }
+        _picked = _versions.DefaultVersion(_mysql?.InstalledVersion);
+    }
+
+    private void Load()
+    {
+        _service = Infra.GetStatuses().FirstOrDefault(s => s.Service == InfraService.Database && s.IsManaged);
+        if (!Infra.SupportsManagement) return;
+        _mysql = Infra.GetComponents().FirstOrDefault(c => c.Component == InfraComponent.MySql);
+    }
+
+    private void OnProgress(InfraService s)
+    {
+        if (s == InfraService.Database) Refresh(Load);
+    }
+
+    private async Task InstallAsync(InfraComponentInfo c, string version)
+    {
+        if (c.InstalledVersion is { } from &&
+            Version.TryParse(from, out var a) && Version.TryParse(version, out var b) && b < a)
+        {
+            var ok = await Dialogs.ShowMessageBoxAsync(T("Older MySQL"),
+                T("MySQL {0} is older than the installed {1}. MySQL cannot read data written by a newer series, so going back a series is refused unless you reinstall (which deletes all databases).", version, from),
+                yesText: T("Try anyway"), cancelText: T("Cancel"));
+            if (ok != true) return;
+        }
+        await Run(c.InstalledVersion is null ? T("Install {0}", version) : T("Switch to {0}", version),
+            ct => Infra.InstallVersionAsync(c.Component, version, ct));
+    }
+
+    private async Task RemoveAsync(InfraComponentInfo c)
+    {
+        var detail = c.Source == "portable"
+            ? T("All databases (accounts, characters and world data of every repack) are deleted.")
+            : T("The package is removed; its data in /var/lib/mysql stays.");
+        var ok = await Dialogs.ShowMessageBoxAsync(T("Remove {0}", c.DisplayName), T("Remove {0}?", c.DisplayName) + " " + detail,
+            yesText: T("Remove"), cancelText: T("Cancel"));
+        if (ok == true) await Run(T("Remove"), ct => Infra.RemoveComponentAsync(c.Component, ct));
+    }
+
+    private async Task Run(string action, Func<CancellationToken, Task> op)
+    {
+        const string name = "MySQL";
+        if (await RunAsync(() => op(Disposing), ex => Snackbar.Add(T("{0}: {1} failed: {2}", name, action, ex.Message), Severity.Error)))
+            Snackbar.Add(T("{0}: {1} finished.", name, action), Severity.Success);
+        Load();
+    }
+}

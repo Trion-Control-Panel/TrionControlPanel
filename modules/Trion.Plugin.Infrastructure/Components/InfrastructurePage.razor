@@ -1,0 +1,7 @@
+@page "/infrastructure"
+@* The old address: MySQL is in Settings now. *@
+@inject NavigationManager Nav
+
+@code {
+    protected override void OnInitialized() => Nav.NavigateTo("settings?tab=mysql", replace: true);
+}
