@@ -4,7 +4,7 @@ namespace Trion.Plugins.Sdk.Game;
 /// The game's own ids in English words (SDK 2.14), for a module to show after translating them (<c>T(GameNames.Race(id))</c>).
 /// An id Trion does not know comes back as the number.
 /// </summary>
-public static class GameNames
+public static partial class GameNames
 {
     public static string Race(int id) => id switch
     {
