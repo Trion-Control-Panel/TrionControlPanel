@@ -1,0 +1,67 @@
+@* What goes into a backup: which databases, and whether the servers' configuration files too. *@
+@inject BackupService Backups
+@inject ISnackbar     Snackbar
+@inherits TrionComponentBase
+
+<CardStack>
+    @if (_problem is not null)
+    {
+        <MudAlert Severity="Severity.Warning">@_problem</MudAlert>
+    }
+    <SettingsCard Title="@T("Databases")" Icon="@Icons.Material.Filled.Storage"
+                  Helper="@T("Read out of Trion's MySQL while the servers keep running: accounts, characters, the world, and Trion's own settings when they are kept in MySQL.")">
+        <MudRadioGroup T="bool" @bind-Value="_options.AllDatabases">
+            <MudRadio T="bool" Value="true" Color="Color.Primary">@T("Every database, also ones added later")</MudRadio>
+            <MudRadio T="bool" Value="false" Color="Color.Primary">@T("Only the ones ticked here")</MudRadio>
+        </MudRadioGroup>
+        @if (!_options.AllDatabases)
+        {
+            @foreach (var database in _databases)
+            {
+                <MudCheckBox T="bool" Value="@_options.Databases.Contains(database)" ValueChanged="on => Tick(database, on)"
+                             Color="Color.Primary" Label="@database" Dense="true" />
+            }
+        }
+        else
+        {
+            <HelpText>@T("Now: {0}", _databases.Count == 0 ? T("none found") : string.Join(", ", _databases))</HelpText>
+        }
+    </SettingsCard>
+
+    <SettingsCard Title="@T("Configuration files")" Icon="@Icons.Material.Filled.Description"
+                  Helper="@T("The .conf files of every game server Trion knows (worldserver.conf, authserver.conf, the modules' files). Game data, maps and the servers' programs are not backed up: they can be downloaded or built again.")">
+        <MudSwitch T="bool" @bind-Value="_options.Configs" Color="Color.Primary" Label="@T("Back up the configuration files too")" />
+    </SettingsCard>
+
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy" OnClick="SaveAsync">@T("Save")</MudButton>
+</CardStack>
+
+@code {
+    private BackupOptions _options = new();
+    private IReadOnlyList<string> _databases = [];
+    private string? _problem;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _options = await Backups.GetOptionsAsync();
+        try { _databases = await Backups.GetDatabasesAsync(Disposing); }
+        catch (BackupException e) { _problem = T(e.Note.Text, e.Note.Args.Cast<object?>().ToArray()); }
+    }
+
+    private void Tick(string database, bool on)
+    {
+        _options.Databases.Remove(database);
+        if (on) _options.Databases.Add(database);
+    }
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        // The other pages' values as they are saved now, this page's as they are shown
+        var saved = await Backups.GetOptionsAsync();
+        saved.AllDatabases = _options.AllDatabases;
+        saved.Databases    = _options.Databases;
+        saved.Configs      = _options.Configs;
+        await Backups.SaveOptionsAsync(saved);
+        Snackbar.Add(T("Saved."), Severity.Success);
+    }, e => Snackbar.Add(e is BackupException b ? T(b.Note.Text, b.Note.Args.Cast<object?>().ToArray()) : e.Message, Severity.Error));
+}

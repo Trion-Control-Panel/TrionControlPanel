@@ -1,0 +1,183 @@
+@* Where backups go: as many destinations as wanted, each a folder, an S3 bucket, a WebDAV server or a second
+   MySQL server. *@
+@inject BackupService  Backups
+@inject ISnackbar      Snackbar
+@inject IDialogService Dialogs
+@inherits TrionComponentBase
+
+<CardStack>
+    @if (_edit is { } e)
+    {
+        <SettingsCard Title="@(e.Id.Length == 0 ? T("New destination: {0}", KindName(e.Kind)) : T("Edit {0}", e.Name))" Icon="@KindIcon(e.Kind)" Helper="@KindHelp(e.Kind)">
+            <MudTextField @bind-Value="e.Name" Label="@T("Name")" Variant="Variant.Outlined" MaxLength="60" Class="mb-2" />
+            @switch (e.Kind)
+            {
+                case TargetKind.Folder:
+                    <MudTextField @bind-Value="e.Path" Label="@T("Folder (full path)")" Variant="Variant.Outlined" Class="mb-2"
+                                  Placeholder="@(OperatingSystem.IsWindows() ? @"D:\Backups\Trion" : "/mnt/backup/trion")" />
+                    break;
+                case TargetKind.S3:
+                    <MudTextField @bind-Value="e.Endpoint" Label="@T("Endpoint (empty for Amazon S3)")" Variant="Variant.Outlined" Class="mb-2" Placeholder="https://s3.example.org" />
+                    <MudTextField @bind-Value="e.Region" Label="@T("Region")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudTextField @bind-Value="e.Bucket" Label="@T("Bucket")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudTextField @bind-Value="e.Prefix" Label="@T("Folder in the bucket (optional)")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudTextField @bind-Value="e.AccessKey" Label="@T("Access key")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudTextField @bind-Value="_secret" Label="@T("Secret key")" Variant="Variant.Outlined" InputType="InputType.Password" Class="mb-2"
+                                  HelperText="@SecretHint(e)" />
+                    <MudSwitch T="bool" @bind-Value="e.PathStyle" Color="Color.Primary" Label="@T("Bucket in the path (most storages of your own; off for bucket.host addresses)")" />
+                    break;
+                case TargetKind.WebDav:
+                    <MudTextField @bind-Value="e.Url" Label="@T("Address of the folder")" Variant="Variant.Outlined" Class="mb-2" Placeholder="https://cloud.example.org/remote.php/dav/files/me/trion/" />
+                    <MudTextField @bind-Value="e.User" Label="@T("User")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudTextField @bind-Value="_secret" Label="@T("Password")" Variant="Variant.Outlined" InputType="InputType.Password" Class="mb-2"
+                                  HelperText="@SecretHint(e)" />
+                    break;
+                case TargetKind.MySql:
+                    <MudTextField @bind-Value="e.Host" Label="@T("Address of the other MySQL server")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudNumericField T="int" @bind-Value="e.Port" Label="@T("Port")" Variant="Variant.Outlined" Min="1" Max="65535" Class="mb-2" />
+                    <MudTextField @bind-Value="e.User" Label="@T("User")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudTextField @bind-Value="_secret" Label="@T("Password")" Variant="Variant.Outlined" InputType="InputType.Password" Class="mb-2"
+                                  HelperText="@SecretHint(e)" />
+                    <MudTextField @bind-Value="e.DatabasePrefix" Label="@T("Put this in front of each database's name (optional)")" Variant="Variant.Outlined" Class="mb-2" />
+                    <MudSwitch T="bool" @bind-Value="e.RequireTls" Color="Color.Primary" Label="@T("Only over an encrypted connection (TLS)")" />
+                    break;
+            }
+            @if (e.KeepsFiles)
+            {
+                <MudNumericField T="int" @bind-Value="e.Keep" Label="@T("Backups to keep here (0 = all)")" Variant="Variant.Outlined" Min="0" Max="1000" Class="mt-2 mb-2" />
+            }
+            <MudSwitch T="bool" @bind-Value="e.Enabled" Color="Color.Primary" Label="@T("Send backups here")" />
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy" OnClick="SaveAsync">@T("Save")</MudButton>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" Disabled="Busy" OnClick="() => TestAsync(e, _secret.Length > 0 ? _secret : null)">@T("Test")</MudButton>
+                <MudButton Variant="Variant.Text" Disabled="Busy" OnClick="() => _edit = null">@T("Cancel")</MudButton>
+            </MudStack>
+        </SettingsCard>
+    }
+    else
+    {
+        <SettingsCard Title="@T("Destinations")" Icon="@Icons.Material.Filled.CloudUpload"
+                      Helper="@T("Every backup goes to each destination that is switched on. Use more than one: a backup that lies only on the server it protects is lost with it.")">
+            <Actions>
+                <MudMenu Label="@T("Add destination")" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" EndIcon="@Icons.Material.Filled.ArrowDropDown">
+                    @foreach (var kind in Enum.GetValues<TargetKind>())
+                    {
+                        <MudMenuItem Icon="@KindIcon(kind)" OnClick="() => New(kind)">@KindName(kind)</MudMenuItem>
+                    }
+                </MudMenu>
+            </Actions>
+            <ChildContent>
+                <MudTable Items="_targets" Dense="true" Hover="true" T="BackupTarget">
+                    <HeaderContent>
+                        <MudTh>@T("Name")</MudTh>
+                        <MudTh>@T("Kind")</MudTh>
+                        <MudTh>@T("Where")</MudTh>
+                        <MudTh>@T("Keeps")</MudTh>
+                        <MudTh>@T("State")</MudTh>
+                        <MudTh></MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>@context.Name</MudTd>
+                        <MudTd>@KindName(context.Kind)</MudTd>
+                        <MudTd>@Where(context)</MudTd>
+                        <MudTd>@(!context.KeepsFiles ? T("The databases themselves") : context.Keep == 0 ? T("All backups") : T("{0} backups", context.Keep))</MudTd>
+                        <MudTd><StatusBadge State="@(context.Enabled ? StatusState.Up : StatusState.Neutral)" Text="@(context.Enabled ? T("On") : T("Off"))" /></MudTd>
+                        <MudTd>
+                            <MudIconButton Icon="@Icons.Material.Filled.NetworkCheck" title="@T("Test")" Disabled="Busy" OnClick="() => TestAsync(context, null)" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Edit" title="@T("Edit")" Disabled="Busy" OnClick="() => Edit(context)" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" title="@T("Delete")" Disabled="Busy" OnClick="() => DeleteAsync(context)" />
+                        </MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <EmptyState Compact="true" Icon="@Icons.Material.Filled.CloudUpload" Text="@T("No destination yet. Add one to make backups.")" />
+                    </NoRecordsContent>
+                </MudTable>
+            </ChildContent>
+        </SettingsCard>
+    }
+</CardStack>
+
+@code {
+    private List<BackupTarget> _targets = [];
+    private BackupTarget? _edit;
+    private string _secret = "";
+
+    protected override async Task OnInitializedAsync() => _targets = await Backups.GetTargetsAsync();
+
+    private void New(TargetKind kind)
+    {
+        _secret = "";
+        _edit   = new BackupTarget { Kind = kind, Name = KindName(kind) };
+    }
+
+    private void Edit(BackupTarget target)
+    {
+        _secret = "";
+        _edit   = target.Clone();
+    }
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        await Backups.SaveTargetAsync(_edit!, _secret.Length > 0 ? _secret : null);
+        _edit    = null;
+        _targets = await Backups.GetTargetsAsync();
+        Snackbar.Add(T("Destination saved."), Severity.Success);
+    }, Problem);
+
+    private Task TestAsync(BackupTarget target, string? secret) => RunAsync(async () =>
+    {
+        await Backups.TestTargetAsync(target, secret);
+        Snackbar.Add(T("{0} works.", target.Name), Severity.Success);
+    }, Problem);
+
+    private async Task DeleteAsync(BackupTarget target)
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Delete destination"),
+                T("Delete the destination {0}? The backups that lie there stay; Trion only forgets the destination and its login.", target.Name),
+                yesText: T("Delete"), cancelText: T("Cancel")) != true)
+            return;
+        await RunAsync(async () =>
+        {
+            await Backups.DeleteTargetAsync(target.Id);
+            _targets = await Backups.GetTargetsAsync();
+        }, Problem);
+    }
+
+    private void Problem(Exception e) =>
+        Snackbar.Add(e is BackupException b ? T(b.Note.Text, b.Note.Args.Cast<object?>().ToArray()) : e.Message, Severity.Error);
+
+    private string SecretHint(BackupTarget target) =>
+        Backups.HasSecret(target) ? T("Leave empty to keep the saved one.") : "";
+
+    private string KindName(TargetKind kind) => kind switch
+    {
+        TargetKind.Folder => T("Folder"),
+        TargetKind.S3     => T("S3 bucket"),
+        TargetKind.WebDav => T("WebDAV server"),
+        _                 => T("Second MySQL server"),
+    };
+
+    private string KindHelp(TargetKind kind) => kind switch
+    {
+        TargetKind.Folder => T("A folder on this machine: another drive, or a network drive or NAS mounted here."),
+        TargetKind.S3     => T("A bucket of Amazon S3 or of any storage that speaks its protocol: MinIO, Backblaze B2, Wasabi, Cloudflare R2, Hetzner, or one you host yourself."),
+        TargetKind.WebDav => T("A folder on a WebDAV server: Nextcloud, most NAS systems, a storage box."),
+        _                 => T("A second MySQL or MariaDB server that gets the databases themselves, table by table, at every backup: a copy ready to use. Tables of the same name there are replaced."),
+    };
+
+    private static string KindIcon(TargetKind kind) => kind switch
+    {
+        TargetKind.Folder => Icons.Material.Filled.Folder,
+        TargetKind.S3     => Icons.Material.Filled.Cloud,
+        TargetKind.WebDav => Icons.Material.Filled.Dns,
+        _                 => Icons.Material.Filled.Storage,
+    };
+
+    private static string Where(BackupTarget t) => t.Kind switch
+    {
+        TargetKind.Folder => t.Path,
+        TargetKind.S3     => (t.Endpoint.Length > 0 ? t.Endpoint.TrimEnd('/') + "/" : "s3://") + t.Bucket + (t.Prefix.Trim('/').Length > 0 ? "/" + t.Prefix.Trim('/') : ""),
+        TargetKind.WebDav => t.Url,
+        _                 => $"{t.User}@{t.Host}:{t.Port}",
+    };
+}

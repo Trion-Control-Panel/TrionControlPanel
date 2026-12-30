@@ -1,0 +1,33 @@
+@page "/backup"
+@* Backups of the game servers' databases and configuration files: make one, where they go, what is in them,
+   when they run, and getting one back. *@
+@inherits TrionComponentBase
+
+<PageTitle>Backup - Trion</PageTitle>
+
+<PageHeader Title="@T("Backup")" Helper="@T("Your game servers' databases and configuration files, saved to the places you choose.")" />
+
+<RailPages Label="@T("Backup pages")" Items="Pages" CurrentKey="@Tab" Href="@(k => $"backup?tab={k}")">
+    @switch (Tab)
+    {
+        case "destinations": <BackupDestinations /> break;
+        case "contents":     <BackupContentsPage /> break;
+        case "schedule":     <BackupSchedule />     break;
+        case "restore":      <BackupRestore />      break;
+        default:             <BackupOverview />     break;
+    }
+</RailPages>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+    private string Tab => TabQuery is "destinations" or "contents" or "schedule" or "restore" ? TabQuery : "overview";
+
+    private IReadOnlyList<RailPages.Page> Pages =>
+    [
+        new("overview",     T("Overview"),              Icons.Material.Filled.Backup,       Crumb: T("Backup")),
+        new("destinations", T("Destinations"),          Icons.Material.Filled.CloudUpload,  Crumb: T("Backup")),
+        new("contents",     T("What is backed up"),     Icons.Material.Filled.Storage,      Crumb: T("Backup")),
+        new("schedule",     T("Schedule and encryption"), Icons.Material.Filled.Schedule,   Crumb: T("Backup")),
+        new("restore",      T("Restore"),               Icons.Material.Filled.Restore,      Crumb: T("Backup")),
+    ];
+}

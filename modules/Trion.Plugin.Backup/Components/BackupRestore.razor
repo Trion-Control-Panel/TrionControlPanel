@@ -1,0 +1,183 @@
+@* The backups that lie at a destination: check one (every part is read and compared with its checksum), restore
+   from one, or delete one. *@
+@inject BackupService  Backups
+@inject ISnackbar      Snackbar
+@inject IDialogService Dialogs
+@inherits TrionComponentBase
+
+<CardStack>
+    @if (_targets.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Filled.Restore" Text="@T("No destination that keeps backup files is set up yet.")" />
+    }
+    else
+    {
+        <SettingsCard Title="@T("Backups at a destination")" Icon="@Icons.Material.Filled.Inventory2">
+            <Actions>
+                <MudIconButton Icon="@Icons.Material.Filled.Refresh" title="@T("Refresh")" Disabled="@(Busy || Backups.Running)" OnClick="ListAsync" />
+            </Actions>
+            <ChildContent>
+                <MudSelect T="string" Value="_targetId" ValueChanged="PickAsync" Label="@T("Destination")" Variant="Variant.Outlined" Class="mb-2">
+                    @foreach (var target in _targets)
+                    {
+                        <MudSelectItem Value="@target.Id">@target.Name</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudTextField @bind-Value="_passphrase" Label="@T("Passphrase, if the backup was made with another one than is set now")"
+                              Variant="Variant.Outlined" InputType="InputType.Password" Class="mb-2" />
+                @if (Backups.Running)
+                {
+                    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-2" />
+                    <MudText Typo="Typo.body2" Class="mb-2">@(Backups.Stage is { } stage ? N(stage) : T("Working"))</MudText>
+                }
+                <MudTable Items="_backups" Dense="true" Hover="true" T="StoredBackup" Loading="_loading">
+                    <HeaderContent>
+                        <MudTh>@T("Backup")</MudTh>
+                        <MudTh>@T("Size")</MudTh>
+                        <MudTh>@T("Encrypted")</MudTh>
+                        <MudTh></MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>@Made(context.Name)</MudTd>
+                        <MudTd>@MetricsFormatter.FormatBytes(context.Bytes)</MudTd>
+                        <MudTd>@(context.Encrypted ? T("Yes") : T("No"))</MudTd>
+                        <MudTd>
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="@(Busy || Backups.Running)" OnClick="() => CheckAsync(context)">@T("Check")</MudButton>
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" title="@T("Delete")" Disabled="@(Busy || Backups.Running)" OnClick="() => DeleteAsync(context)" />
+                        </MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <EmptyState Compact="true" Icon="@Icons.Material.Filled.Inventory2" Text="@T("No backup lies at this destination.")" />
+                    </NoRecordsContent>
+                </MudTable>
+            </ChildContent>
+        </SettingsCard>
+
+        @if (_checked is { } backup && _contents is { } contents)
+        {
+            <SettingsCard Title="@T("Backup of {0}", Made(backup.Name))" Icon="@Icons.Material.Filled.FactCheck"
+                          Helper="@(contents.Created is { } at ? T("Made with Trion {0}.", contents.TrionVersion) : "")">
+                <Actions>
+                    <StatusBadge State="@(contents.Intact ? StatusState.Up : StatusState.Down)" Text="@(contents.Intact ? T("Intact") : T("Damaged"))" />
+                </Actions>
+                <ChildContent>
+                    @if (!contents.Intact)
+                    {
+                        <MudAlert Severity="Severity.Error" Class="mb-3">
+                            @T("This backup is damaged: nothing can be restored from it. Use another backup, or the same one from another destination.")
+                            @foreach (var problem in contents.Problems.Take(10))
+                            {
+                                <MudText Typo="Typo.body2">@N(problem)</MudText>
+                            }
+                        </MudAlert>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-2">@T("Every part was read and matches its checksum. Choose what to restore:")</MudText>
+                    }
+                    @foreach (var database in contents.Databases)
+                    {
+                        <MudCheckBox T="bool" Value="@_restore.Contains(database.Name)" ValueChanged="on => Tick(database.Name, on)" Disabled="@(!contents.Intact)"
+                                     Color="Color.Primary" Dense="true" Label="@($"{database.Name} ({MetricsFormatter.FormatBytes(database.Bytes)})")" />
+                    }
+                    @if (contents.Configs.Count > 0)
+                    {
+                        <MudSwitch T="bool" @bind-Value="_restoreConfigs" Disabled="@(!contents.Intact)" Color="Color.Primary"
+                                   Label="@T("The configuration files too ({0} files; only of servers that are still installed)", contents.Configs.Count)" />
+                    }
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2 mb-3">@T("Restoring replaces the tables of each chosen database with the backup's: what was written since the backup is lost. The game servers must be stopped. Restoring Trion's own database is best followed by a restart of Trion.")</MudAlert>
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Restore"
+                               Disabled="@(Busy || Backups.Running || !contents.Intact || (_restore.Count == 0 && !_restoreConfigs))" OnClick="RestoreAsync">@T("Restore")</MudButton>
+                </ChildContent>
+            </SettingsCard>
+        }
+    }
+</CardStack>
+
+@code {
+    private List<BackupTarget> _targets = [];
+    private IReadOnlyList<StoredBackup> _backups = [];
+    private string _targetId = "", _passphrase = "";
+    private bool _loading, _restoreConfigs;
+    private StoredBackup? _checked;
+    private BackupContents? _contents;
+    private readonly HashSet<string> _restore = new(StringComparer.Ordinal);
+
+    protected override async Task OnInitializedAsync()
+    {
+        Backups.Changed += OnChanged;
+        WhenDisposed(() => Backups.Changed -= OnChanged);
+        _targets = (await Backups.GetTargetsAsync()).Where(t => t.KeepsFiles).ToList();
+        if (_targets.Count > 0) await PickAsync(_targets[0].Id);
+    }
+
+    private void OnChanged() => Refresh();
+
+    private Task PickAsync(string id)
+    {
+        _targetId = id;
+        _checked  = null;
+        _contents = null;
+        return ListAsync();
+    }
+
+    private async Task ListAsync()
+    {
+        _loading = true;
+        try { _backups = await Backups.ListAsync(_targetId, Disposing); }
+        catch (BackupException e) { _backups = []; Problem(e); }
+        finally { _loading = false; }
+    }
+
+    private Task CheckAsync(StoredBackup backup) => RunAsync(async () =>
+    {
+        _checked  = null;
+        _contents = await Backups.CheckAsync(_targetId, backup.Name, _passphrase);
+        _checked  = backup;
+        _restore.Clear();
+        _restoreConfigs = false;
+    }, Problem);
+
+    private void Tick(string database, bool on)
+    {
+        if (on) _restore.Add(database); else _restore.Remove(database);
+    }
+
+    private async Task RestoreAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Restore"),
+                T("Restore {0} databases from the backup of {1}? Their tables are replaced, and what was written since then is lost.", _restore.Count, Made(_checked!.Name)),
+                yesText: T("Restore"), cancelText: T("Cancel")) != true)
+            return;
+        await RunAsync(async () =>
+        {
+            var done = await Backups.RestoreAsync(_targetId, _checked!.Name, _passphrase, _restore.ToList(), _restoreConfigs);
+            Snackbar.Add(N(done), Severity.Success);
+        }, Problem);
+    }
+
+    private async Task DeleteAsync(StoredBackup backup)
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Delete backup"),
+                T("Delete the backup of {0} at this destination? It cannot be brought back.", Made(backup.Name)),
+                yesText: T("Delete"), cancelText: T("Cancel")) != true)
+            return;
+        await RunAsync(async () =>
+        {
+            await Backups.DeleteAsync(_targetId, backup.Name);
+            if (_checked?.Name == backup.Name) { _checked = null; _contents = null; }
+            await ListAsync();
+        }, Problem);
+    }
+
+    private void Problem(Exception e) => Snackbar.Add(e is BackupException b ? N(b.Note) : e.Message, Severity.Error);
+
+    private string N(Note note) => T(note.Text, note.Args.Cast<object?>().ToArray());
+
+    // "trion-backup-20270131-040000.zip": when it was made, in this machine's time
+    private static string Made(string name) =>
+        DateTime.TryParseExact(name.AsSpan(13, 15), "yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var utc)
+            ? utc.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)
+            : name;
+}

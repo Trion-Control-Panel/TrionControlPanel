@@ -1,0 +1,65 @@
+@* When backups run by themselves, and whether backup files are encrypted before they leave this machine. *@
+@inject BackupService Backups
+@inject ISnackbar     Snackbar
+@inherits TrionComponentBase
+
+<CardStack>
+    <SettingsCard Title="@T("Schedule")" Icon="@Icons.Material.Filled.Schedule"
+                  Helper="@T("A scheduled backup runs while Trion runs, with no page open. A backup that fails sends a notification (Settings, Notifications).")">
+        <MudRadioGroup T="ScheduleKind" @bind-Value="_options.Schedule">
+            <MudRadio T="ScheduleKind" Value="ScheduleKind.Off" Color="Color.Primary">@T("By hand only")</MudRadio>
+            <MudRadio T="ScheduleKind" Value="ScheduleKind.Daily" Color="Color.Primary">@T("Every day")</MudRadio>
+            <MudRadio T="ScheduleKind" Value="ScheduleKind.EveryHours" Color="Color.Primary">@T("Every few hours")</MudRadio>
+        </MudRadioGroup>
+        @if (_options.Schedule == ScheduleKind.Daily)
+        {
+            <MudSelect T="int" @bind-Value="_options.Hour" Label="@T("At (this machine's time)")" Variant="Variant.Outlined" Class="mt-2">
+                @for (var hour = 0; hour < 24; hour++)
+                {
+                    var value = hour;
+                    <MudSelectItem Value="value">@($"{value:00}:00")</MudSelectItem>
+                }
+            </MudSelect>
+        }
+        else if (_options.Schedule == ScheduleKind.EveryHours)
+        {
+            <MudNumericField T="int" @bind-Value="_options.EveryHours" Label="@T("Hours between two backups")" Variant="Variant.Outlined" Min="1" Max="168" Class="mt-2" />
+        }
+    </SettingsCard>
+
+    <SettingsCard Title="@T("Encryption")" Icon="@Icons.Material.Filled.Lock"
+                  Helper="@T("With a passphrase, every backup file is encrypted on this machine (AES-256) before it is sent, so whoever runs the storage cannot read it. On the way, files travel over https.")">
+        <Actions>
+            <StatusBadge State="@(_options.Encrypt ? StatusState.Up : StatusState.Neutral)" Text="@(_options.Encrypt ? T("Encrypted") : T("Not encrypted"))" />
+        </Actions>
+        <ChildContent>
+            <MudTextField @bind-Value="_passphrase" Label="@(Backups.HasPassphrase ? T("New passphrase (empty keeps the one set)") : T("Passphrase (12 characters or more)"))"
+                          Variant="Variant.Outlined" InputType="InputType.Password" Class="mb-2" />
+            <MudSwitch T="bool" @bind-Value="_options.Encrypt" Color="Color.Primary" Label="@T("Encrypt backup files")" />
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@T("Write the passphrase down somewhere else. Without it no encrypted backup can ever be read again, by nobody. A new passphrase counts for new backups; older ones keep the passphrase they were made with.")</MudAlert>
+            <HelpText>@T("A second MySQL server gets the databases themselves, not a file: use its own switch for an encrypted connection.")</HelpText>
+        </ChildContent>
+    </SettingsCard>
+
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy" OnClick="SaveAsync">@T("Save")</MudButton>
+</CardStack>
+
+@code {
+    private BackupOptions _options = new();
+    private string _passphrase = "";
+
+    protected override async Task OnInitializedAsync() => _options = await Backups.GetOptionsAsync();
+
+    private Task SaveAsync() => RunAsync(async () =>
+    {
+        if (_passphrase.Length > 0) Backups.SetPassphrase(_passphrase);
+        var saved = await Backups.GetOptionsAsync();
+        saved.Schedule   = _options.Schedule;
+        saved.Hour       = _options.Hour;
+        saved.EveryHours = _options.EveryHours;
+        saved.Encrypt    = _options.Encrypt;
+        await Backups.SaveOptionsAsync(saved);
+        _passphrase = "";
+        Snackbar.Add(T("Saved."), Severity.Success);
+    }, e => Snackbar.Add(e is BackupException b ? T(b.Note.Text, b.Note.Args.Cast<object?>().ToArray()) : e.Message, Severity.Error));
+}

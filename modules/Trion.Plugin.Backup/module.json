@@ -1,0 +1,6 @@
+{
+  "slug": "backup",
+  "name": "Backup",
+  "description": "Backs up your game servers' databases and configuration files, by hand or on a schedule, encrypted if you like, to a folder, an S3 bucket, a WebDAV server or a second MySQL server, and restores them after checking them.",
+  "author": "Trion"
+}

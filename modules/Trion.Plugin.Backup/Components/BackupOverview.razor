@@ -1,0 +1,116 @@
+@* The state of the backups: make one now, what the running one is doing, and the last runs. *@
+@inject BackupService Backups
+@inject ISnackbar     Snackbar
+@inherits TrionComponentBase
+
+<CardStack>
+    <SettingsCard Title="@T("Back up now")" Icon="@Icons.Material.Filled.Backup" Helper="@Summary()">
+        <Actions>
+            @if (_history.Count > 0)
+            {
+                <StatusBadge State="@(_history[0].Ok ? StatusState.Up : StatusState.Down)"
+                             Text="@(_history[0].Ok ? T("Last backup worked") : T("Last backup failed"))" />
+            }
+        </Actions>
+        <ChildContent>
+            @if (Backups.Running)
+            {
+                <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-2" />
+                <MudText Typo="Typo.body2">@(Backups.Stage is { } stage ? N(stage) : T("Working"))</MudText>
+            }
+            else
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PlayArrow"
+                           Disabled="@(_targets == 0)" OnClick="StartAsync">@T("Back up now")</MudButton>
+                @if (_targets == 0)
+                {
+                    <HelpText>@T("Add a destination first: there is nowhere to put the backup.")</HelpText>
+                }
+            }
+        </ChildContent>
+    </SettingsCard>
+
+    <SettingsCard Title="@T("Last backups")" Icon="@Icons.Material.Filled.History">
+        <MudTable Items="_history" Dense="true" Hover="true" T="BackupRun">
+            <HeaderContent>
+                <MudTh>@T("When")</MudTh>
+                <MudTh>@T("Result")</MudTh>
+                <MudTh>@T("Started")</MudTh>
+                <MudTh>@T("Contents")</MudTh>
+                <MudTh>@T("Size")</MudTh>
+                <MudTh>@T("Took")</MudTh>
+                <MudTh>@T("Destinations")</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd>@When(context.At)</MudTd>
+                <MudTd><StatusBadge State="@(context.Ok ? StatusState.Up : StatusState.Down)" Text="@(context.Ok ? T("Worked") : T("Failed"))" /></MudTd>
+                <MudTd>@(context.Manual ? T("By hand") : T("On schedule"))</MudTd>
+                <MudTd>@T("{0} databases, {1} files", context.Databases, context.Configs)</MudTd>
+                <MudTd>@(context.Bytes > 0 ? MetricsFormatter.FormatBytes(context.Bytes) : "")</MudTd>
+                <MudTd>@MetricsFormatter.FormatDuration(TimeSpan.FromSeconds(context.Seconds))</MudTd>
+                <MudTd>
+                    @if (context.Error is { } error)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Error">@N(error)</MudText>
+                    }
+                    @foreach (var target in context.Targets)
+                    {
+                        <MudText Typo="Typo.body2" Color="@(target.Ok ? Color.Default : Color.Error)">@target.Target: @N(target.Message)</MudText>
+                    }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Compact="true" Icon="@Icons.Material.Filled.History" Text="@T("No backup has been made yet.")" />
+            </NoRecordsContent>
+        </MudTable>
+    </SettingsCard>
+</CardStack>
+
+@code {
+    private IReadOnlyList<BackupRun> _history = [];
+    private BackupOptions _options = new();
+    private int _targets;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Backups.Changed += OnChanged;
+        WhenDisposed(() => Backups.Changed -= OnChanged);
+        await LoadAsync();
+    }
+
+    private void OnChanged() => InvokeAsync(async () =>
+    {
+        if (!Backups.Running) await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        _history = await Backups.GetHistoryAsync();
+        _options = await Backups.GetOptionsAsync();
+        _targets = (await Backups.GetTargetsAsync()).Count(t => t.Enabled);
+    }
+
+    private async Task StartAsync()
+    {
+        // Not awaited to its end by the page's own Busy: the service says what it is doing
+        var run = await Backups.RunAsync(manual: true);
+        if (run is null) Snackbar.Add(T("Another backup, check or restore is running. Try again when it is done."), Severity.Warning);
+        else if (run.Ok) Snackbar.Add(T("The backup is made and sent."), Severity.Success);
+        else Snackbar.Add(T("The backup did not work: see the list below."), Severity.Error);
+        await LoadAsync();
+    }
+
+    private string Summary() =>
+        (_options.Schedule switch
+        {
+            ScheduleKind.Daily      => T("A backup runs every day at {0}:00.", _options.Hour.ToString("00")),
+            ScheduleKind.EveryHours => T("A backup runs every {0} hours.", _options.EveryHours),
+            _                       => T("No schedule is set: backups are made by hand only."),
+        }) + " " + (_options.Encrypt ? T("Backup files are encrypted.") : T("Backup files are not encrypted."));
+
+    private string N(Note note) => T(note.Text, note.Args.Cast<object?>().ToArray());
+
+    private static string When(DateTime utc) =>
+        DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+}
