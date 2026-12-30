@@ -1,0 +1,319 @@
+@page "/bug-report"
+@* Report a bug, and follow the reports: the team can ask the reporter for more (Phoenix Admin -> Bug reports ->
+   Conversation) and the answer goes from here, with today's log files when asked. Every report also shows on the
+   website (/bugs). Only a linked Phoenix account has reports to follow. *@
+
+@inject IPhoenixContent Phoenix
+@inject IRepackManager  Repacks
+@inject ISnackbar       Snackbar
+@inherits TrionComponentBase
+
+<PageTitle>@T("Report a bug") - Trion</PageTitle>
+
+<PageHeader Title="@T("Report a bug")" Eyebrow="Trion" Helper="@T("Tell the Trion team what went wrong. Your Trion version and operating system are added to the report.")" />
+
+<RailPages Label="@T("Bug report pages")" Items="RailItems" CurrentKey="@Tab" Href="@(k => $"bug-report?tab={k}")">
+    @if (Tab == "new")
+    {
+        <CardStack>
+        <SettingsCard Title="@T("New report")" Icon="@Icons.Material.Filled.BugReport">
+            @if (_submitted)
+            {
+                <MudAlert Severity="Severity.Success" Class="mb-3">
+                    <MudText Typo="Typo.body2">@T("Thanks. Your report was sent to the Trion team.")</MudText>
+                    @if (_list is { AccountRequired: false })
+                    {
+                        <MudText Typo="Typo.body2">@T("If the team needs more, its question appears under Your reports and you get a notification.")</MudText>
+                    }
+                </MudAlert>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="Reset">@T("Send another report")</MudButton>
+            }
+            else
+            {
+                @if (_list is { AccountRequired: true })
+                {
+                    <MudAlert Severity="Severity.Info" Class="mb-3">@T("Trion is not linked to a Phoenix account, so the team cannot ask you anything about this report. Link your account with the account button at the top right to get answers.")</MudAlert>
+                }
+
+                <MudSelect T="string" @bind-Value="_category" Label="@T("What is the problem with?")" Variant="Variant.Outlined" Class="mb-3">
+                    <MudSelectItem Value="@("repack")">@T("A repack")</MudSelectItem>
+                    <MudSelectItem Value="@("trion")">@T("Trion itself")</MudSelectItem>
+                    <MudSelectItem Value="@("other")">@T("Something else")</MudSelectItem>
+                </MudSelect>
+
+                @if (_category == "repack" && _installed.Count > 0)
+                {
+                    <MudSelect T="string" @bind-Value="_repackSlug" Label="@T("Which repack?")" Variant="Variant.Outlined" Class="mb-3">
+                        @foreach (var r in _installed)
+                        {
+                            <MudSelectItem Value="r.Slug">@r.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                }
+                else if (_category == "repack")
+                {
+                    <MudTextField @bind-Value="_repackSlug" Label="@T("Which repack?")" Variant="Variant.Outlined"
+                                  HelperText="@T("The repack's name or slug, e.g. wotlk-azerothcore")" Class="mb-3" />
+                }
+
+                <MudTextField @bind-Value="_description" Label="@T("Short description")" Variant="Variant.Outlined"
+                              Required="true" MaxLength="150" Immediate="true" Class="mb-3" />
+
+                <MudTextField @bind-Value="_content" Label="@T("What happened? Steps to reproduce, error messages...")"
+                              Variant="Variant.Outlined" Lines="10" Required="true" Immediate="true" Class="mb-3" />
+
+                <LogChoice @bind-Attach="_attachLogs" Files="_logFiles" />
+
+                @if (!string.IsNullOrEmpty(_error))
+                {
+                    <MudAlert Severity="Severity.Error" Class="mb-3">@_error</MudAlert>
+                }
+
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Send"
+                           Disabled="@(Busy || _description.Trim().Length < 5 || _content.Trim().Length < 10)"
+                           OnClick="SubmitAsync">
+                    @if (Busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    }
+                    @T("Send report")
+                </MudButton>
+            }
+        </SettingsCard>
+        </CardStack>
+    }
+    else if (_open is { } thread)
+    {
+        <CardStack>
+        <SettingsCard Title="@thread.Report.Title" Icon="@Icons.Material.Filled.BugReport"
+                      Helper="@($"{CategoryName(thread.Report.Category)}{(thread.Report.Repack is { } r ? ": " + r : "")} · {When(thread.Report.CreatedAt)}")">
+            <Actions>
+                <StatusBadge State="@StateOf(thread.Report.Status)" Text="@thread.Report.StatusName" />
+                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowBack" Href="bug-report?tab=reports">@T("All reports")</MudButton>
+            </Actions>
+            <ChildContent>
+                <MudText Typo="Typo.body2" Class="mb-3">@Lines(thread.Body)</MudText>
+                @if (!string.IsNullOrWhiteSpace(thread.Report.Note))
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true">@T("Note from the team: {0}", thread.Report.Note)</MudAlert>
+                }
+            </ChildContent>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Conversation")" Icon="@Icons.Material.Filled.Forum">
+            @if (thread.Messages.Count == 0)
+            {
+                <EmptyState Icon="@Icons.Material.Filled.Forum" Text="@T("No messages yet. When the team needs more from you, its question appears here and you get a notification.")" Compact="true" />
+            }
+            else
+            {
+                <MudTimeline TimelinePosition="TimelinePosition.Start" Class="mb-2">
+                    @foreach (var m in thread.Messages)
+                    {
+                        <MudTimelineItem Color="@(m.FromTeam ? Color.Primary : Color.Default)" Size="Size.Small">
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @(m.FromTeam ? T("Trion team") : T("You")) · @When(m.CreatedAt)
+                                @if (m.File is { } file)
+                                {
+                                    <span> · @T("attached: {0}", file)</span>
+                                }
+                            </MudText>
+                            <MudText Typo="Typo.body2">@Lines(m.Body)</MudText>
+                        </MudTimelineItem>
+                    }
+                </MudTimeline>
+            }
+
+            <MudDivider Class="my-3" />
+            <MudTextField @bind-Value="_reply" Label="@T("Your answer")" Variant="Variant.Outlined" Lines="5"
+                          Immediate="true" MaxLength="10000" Class="mb-3" />
+            <LogChoice @bind-Attach="_replyLogs" Files="_logFiles" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Send"
+                       Disabled="@(Busy || _reply.Trim().Length < 2)" OnClick="ReplyAsync">
+                @if (Busy)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                }
+                @T("Send answer")
+            </MudButton>
+        </SettingsCard>
+        </CardStack>
+    }
+    else
+    {
+        <CardStack>
+        <SettingsCard Title="@T("Your reports")" Icon="@Icons.Material.Filled.Inbox"
+                      Helper="@T("Your reports from Trion and from the website, and what the team asked. Open one to answer.")">
+            <Actions>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="Busy" OnClick="LoadListAsync">@T("Refresh")</MudButton>
+            </Actions>
+            <ChildContent>
+                @if (_list is null)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.CloudOff" Text="@T("Phoenix could not be reached. Try again in a moment.")" Compact="true" />
+                }
+                else if (_list.AccountRequired)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.Person" Text="@T("Link your Phoenix account (the account button at the top right) to follow your reports and answer the team.")" Compact="true" />
+                }
+                else if (_list.Reports.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.Inbox" Text="@T("You have not reported anything yet.")" Compact="true" />
+                }
+                else
+                {
+                    <MudList T="int" Dense="true">
+                        @foreach (var r in _list.Reports)
+                        {
+                            <MudListItem T="int" Href="@($"bug-report?tab=reports&id={r.Id}")" Icon="@(r.Unread > 0 ? Icons.Material.Filled.MarkChatUnread : Icons.Material.Filled.BugReport)">
+                                <div class="d-flex align-center gap-2 flex-wrap">
+                                    <MudText Typo="Typo.body1">@r.Title</MudText>
+                                    <StatusBadge State="@StateOf(r.Status)" Text="@r.StatusName" />
+                                    @if (r.Unread > 0)
+                                    {
+                                        <StatusBadge State="StatusState.Info" Text="@(r.Unread == 1 ? T("1 new message") : T("{0} new messages", r.Unread))" />
+                                    }
+                                </div>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@CategoryName(r.Category) · @When(r.UpdatedAt)</MudText>
+                            </MudListItem>
+                        }
+                    </MudList>
+                }
+            </ChildContent>
+        </SettingsCard>
+        </CardStack>
+    }
+</RailPages>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "id")]  public int?    IdQuery  { get; set; }
+    private string Tab => TabQuery == "reports" ? "reports" : "new";
+
+    private string  _category    = "repack";
+    private string? _repackSlug;
+    private string  _description = "";
+    private string  _content     = "";
+    private bool    _attachLogs  = true;
+    private string? _error;
+    private bool    _submitted;
+    private IReadOnlyList<InstalledRepackInfo> _installed = [];
+    private IReadOnlyList<BugReportLogFile>   _logFiles  = [];
+
+    private BugReportList?   _list;
+    private BugReportThread? _open;
+    private int?             _openId;
+    private string           _reply     = "";
+    private bool             _replyLogs = false;
+
+    private IReadOnlyList<RailPages.Page> RailItems =>
+    [
+        new("new",     T("New report"),   Icons.Material.Filled.BugReport),
+        new("reports", T("Your reports"), Icons.Material.Filled.Inbox, Badge: _list?.Unread ?? 0),
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _installed  = await Repacks.GetInstalledAsync();
+        _repackSlug = _installed.FirstOrDefault()?.Slug;
+        _logFiles   = await Phoenix.GetBugReportLogFilesAsync();
+        await LoadListAsync();
+    }
+
+    // ?id= opens one report (and marks the team's messages read in Phoenix)
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Tab == "reports" && IdQuery is { } id)
+        {
+            if (_openId == id) return;
+            _openId = id;
+            _reply  = "";
+            _open   = await Phoenix.GetBugReportAsync(id);
+            if (_open is null) Snackbar.Add(T("The report could not be loaded."), Severity.Warning);
+            await LoadListAsync();   // its unread messages are read now
+        }
+        else
+        {
+            _openId = null;
+            _open   = null;
+        }
+    }
+
+    private async Task LoadListAsync()
+    {
+        _list = await Phoenix.GetMyBugReportsAsync();
+        BugReportWatcher.Seen(_list);
+    }
+
+    private async Task SubmitAsync()
+    {
+        _error = null;
+        await RunAsync(async () =>
+        {
+            var result = await Phoenix.SubmitBugReportAsync(new BugReport(
+                _category,
+                _category == "repack" ? _repackSlug : null,
+                _description,
+                $"{_content}\n\n---\nTrion {HostPlatform.TrionVersion} · {HostPlatform.OsName} ({HostPlatform.Architecture})")
+            { AttachLogs = _attachLogs });
+
+            if (result.Success) { _submitted = true; await LoadListAsync(); }
+            else                _error     = result.Error ?? T("The report could not be sent.");
+        });
+    }
+
+    private async Task ReplyAsync()
+    {
+        if (_openId is not { } id) return;
+        await RunAsync(async () =>
+        {
+            var result = await Phoenix.ReplyToBugReportAsync(id, _reply, _replyLogs);
+            if (!result.Success)
+            {
+                Snackbar.Add(result.Error ?? T("The answer could not be sent."), Severity.Error);
+                return;
+            }
+            Snackbar.Add(T("Your answer was sent to the team."), Severity.Success);
+            _reply     = "";
+            _replyLogs = false;
+            _open      = await Phoenix.GetBugReportAsync(id);
+        });
+    }
+
+    private void Reset()
+    {
+        _description = _content = "";
+        _repackSlug  = _installed.FirstOrDefault()?.Slug;
+        _attachLogs  = true;
+        _submitted   = false;
+    }
+
+    private string CategoryName(string category) => category switch
+    {
+        "repack"  => T("A repack"),
+        "trion"   => T("Trion itself"),
+        "website" => T("The website"),
+        _         => T("Something else"),
+    };
+
+    private static StatusState StateOf(string status) => status switch
+    {
+        "resolved"    => StatusState.Up,
+        "in_progress" => StatusState.Busy,
+        "new"         => StatusState.Info,
+        _             => StatusState.Neutral,
+    };
+
+    // Line breaks as written (modules carry no styles of their own, so no pre-wrap)
+    private static RenderFragment Lines(string text) => builder =>
+    {
+        var lines = text.Replace("\r\n", "\n").Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            if (i > 0) builder.AddMarkupContent(2 * i, "<br />");
+            builder.AddContent(2 * i + 1, lines[i]);
+        }
+    };
+
+    private static string When(DateTimeOffset? when) => when is { } w ? MetricsFormatter.FormatAgo(w) : "";
+}

@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <!-- The version lives in VERSION (RELEASE.FEATURES.BUGFIXES.BUILD); the publish
+       script bumps BUILD on every automatic release. -->
+  <PropertyGroup>
+    <Version>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/VERSION').Trim())</Version>
+  </PropertyGroup>
+
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Trion.Plugins.Sdk" Version="2.9.0" />
+    <PackageReference Include="MudBlazor" Version="9.11.0">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!-- The German and Romanian texts (PluginTexts reads them from the assembly) -->
+  <ItemGroup>
+    <EmbeddedResource Include="Localization\*.json" />
+  </ItemGroup>
+
+  <!-- Local dev convenience only: pass -p:TrionWebPluginsDir=<path> to drop the
+       built DLL straight into a Trion.Web install's plugins/ folder. Real
+       distribution goes through the Phoenix-backed Plugin Store instead. -->
+  <Target Name="CopyToTrionWebPlugins" AfterTargets="Build" Condition="'$(TrionWebPluginsDir)' != ''">
+    <MakeDir Directories="$(TrionWebPluginsDir)" Condition="!Exists('$(TrionWebPluginsDir)')" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(TrionWebPluginsDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

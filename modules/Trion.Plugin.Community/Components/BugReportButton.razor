@@ -1,0 +1,22 @@
+@* The top panel's "Report a bug" button (a header action of this module), with a badge while the team has written
+   about one of the account's reports and it is not read yet (BugReportWatcher). *@
+@inject NavigationManager Nav
+@inherits TrionComponentBase
+
+<MudBadge Content="@BugReportWatcher.Unread" Max="9" Overlap="true" Color="Color.Error" Visible="@(BugReportWatcher.Unread > 0)">
+    <HeaderButton Icon="@(BugReportWatcher.Unread > 0 ? Icons.Material.Filled.MarkChatUnread : Icons.Material.Filled.BugReport)"
+                  Label="@(BugReportWatcher.Unread > 0 ? T("Report a bug: the team wrote to you") : T("Report a bug"))"
+                  OnClick="Open" />
+</MudBadge>
+
+@code {
+    protected override void OnInitialized()
+    {
+        BugReportWatcher.Changed += OnChanged;
+        WhenDisposed(() => BugReportWatcher.Changed -= OnChanged);
+    }
+
+    private void OnChanged() => Refresh();
+
+    private void Open() => Nav.NavigateTo(BugReportWatcher.Unread > 0 ? "bug-report?tab=reports" : "bug-report");
+}

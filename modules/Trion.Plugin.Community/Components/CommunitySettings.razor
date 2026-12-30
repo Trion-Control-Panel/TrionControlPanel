@@ -1,0 +1,35 @@
+@* Settings → Community (a Settings tab this module adds). *@
+@using Trion.Plugins.Sdk.Notifications
+@inject IPushNotifier Push
+@inject ISnackbar     Snackbar
+@inherits TrionComponentBase
+
+@if (_loaded)
+{
+    <CardStack>
+        <SettingsCard Title="@T("News notifications")" Icon="@Icons.Material.Filled.NotificationsActive"
+                      Helper="@T("A push notification when Trion posts news (checked every 5 minutes). Goes to the browsers turned on in Settings under Notifications.")">
+            <Actions>
+                <MudSwitch T="bool" Value="_notify" ValueChanged="SetNotifyAsync" Color="Color.Primary"
+                           aria-label="@T("Send a push notification when Trion posts news")" />
+            </Actions>
+        </SettingsCard>
+    </CardStack>
+}
+
+@code {
+    private bool _loaded, _notify;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _notify = await Push.IsTopicOnAsync(NewsWatcher.Topic);
+        _loaded = true;
+    }
+
+    private async Task SetNotifyAsync(bool on)
+    {
+        _notify = on;
+        await Push.SetTopicAsync(NewsWatcher.Topic, on);
+        Snackbar.Add(on ? T("News notifications on.") : T("News notifications off."), Severity.Success);
+    }
+}

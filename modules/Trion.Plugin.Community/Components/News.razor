@@ -1,0 +1,61 @@
+@page "/news"
+
+@inject IPhoenixContent Phoenix
+@inherits TrionComponentBase
+
+<PageTitle>@T("News") - Trion</PageTitle>
+
+<PageHeader Title="@T("News")" Eyebrow="Trion" Helper="@T("Announcements and updates from the Trion team.")">
+    <Actions>
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" title="@T("Refresh")" Disabled="_loading" OnClick="LoadAsync" />
+    </Actions>
+</PageHeader>
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_items.Count == 0)
+{
+    <EmptyState Icon="@Icons.Material.Filled.Newspaper" Text="@T("No news right now, or Phoenix could not be reached.")" />
+}
+else
+{
+    <MudStack Spacing="3">
+        @foreach (var item in _items)
+        {
+            <MudPaper Elevation="2" Class="pa-4" id="@($"news-{item.Id}")">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-1">
+                    @if (!string.IsNullOrWhiteSpace(item.Category))
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@item.Category</MudChip>
+                    }
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@MetricsFormatter.FormatDate(item.PublishedAt)</MudText>
+                </MudStack>
+                <MudText Typo="Typo.h6">@item.Title</MudText>
+                <MudText Typo="Typo.body2" Class="mt-1">@item.Summary</MudText>
+                @if (!string.IsNullOrWhiteSpace(item.Url))
+                {
+                    <MudButton Href="@item.Url" Target="_blank" Variant="Variant.Text" Color="Color.Primary"
+                               EndIcon="@Icons.Material.Filled.OpenInNew" Class="mt-2 px-0">@T("Read more")</MudButton>
+                }
+            </MudPaper>
+        }
+    </MudStack>
+}
+
+@code {
+    private IReadOnlyList<NewsItem> _items = [];
+    private bool _loading = true;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        // No dedicated "all history" endpoint -- request a generous page of the most recent items.
+        _items   = await Phoenix.GetNewsAsync(50);
+        _loading = false;
+    }
+
+}

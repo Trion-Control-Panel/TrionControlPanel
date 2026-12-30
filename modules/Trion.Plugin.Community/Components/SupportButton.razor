@@ -1,0 +1,46 @@
+@* The top panel's Support button (a heart that beats now and then; HeaderButton's Beat; Trion Control Panel's trionHeart
+   makes it beat): opens a dialog in the middle of the screen with the
+   community links (Discord, the website, donations). To add a site (Facebook, YouTube, ...)
+   add one line to Links. *@
+@inherits TrionComponentBase
+
+<HeaderButton Icon="@Icons.Material.Filled.Favorite" Label="@T("Support")" Beat="true" HasPopup="dialog" OnClick="() => _open = true" />
+
+<MudDialog @bind-Visible="_open" Options="Options">
+    <TitleContent>@T("Support")</TitleContent>
+    <DialogContent>
+        <HelpText>@T("Questions, ideas or want to help Trion? Find us here.")</HelpText>
+        <MudStack Spacing="2" Class="mt-4 mb-2">
+            @foreach (var link in Links.Where(l => l.Url.Length > 0))
+            {
+                <MudButton Href="@link.Url" Target="_blank" Variant="Variant.Outlined" Size="Size.Large" FullWidth="true"
+                           StartIcon="@link.Icon" EndIcon="@Icons.Material.Outlined.OpenInNew" OnClick="() => _open = false">@link.Label</MudButton>
+            }
+        </MudStack>
+    </DialogContent>
+</MudDialog>
+
+@code {
+    private sealed record CommunityLink(string Label, string Url, string Icon);
+
+    // Set the addresses of your own community here; a link with an empty address is not shown.
+    // Shown in this order. Not static: the labels are in the language of whoever looks at the page
+    private CommunityLink[] Links =>
+    [
+        new("Discord",       "", Icons.Custom.Brands.Discord),
+        new(T("Website"),    "", Icons.Material.Filled.Language),
+        new(T("Donate"),     "", Icons.Material.Filled.Favorite),
+    ];
+
+    private static readonly DialogOptions Options = new()
+    {
+        Position         = DialogPosition.Center,
+        MaxWidth         = MaxWidth.ExtraSmall,
+        FullWidth        = true,
+        CloseButton      = true,
+        BackdropClick    = true,
+        CloseOnEscapeKey = true,
+    };
+
+    private bool _open;
+}

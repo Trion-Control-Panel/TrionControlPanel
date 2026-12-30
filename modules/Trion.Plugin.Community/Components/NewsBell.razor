@@ -1,0 +1,128 @@
+@* The top panel's news bell (a header action of this module): a badge with the number of
+   unread posts, and a list of the latest ones. Unread posts are marked; clicking one marks
+   it read and opens it on the News page; each can be marked read or unread on its own, and
+   "Mark all as read" clears the badge. Refreshes when the news watcher finds new posts and
+   when another tab marks something (NewsInbox.Changed). *@
+@using Trion.Plugins.Sdk.Settings
+@inject IPhoenixContent   Phoenix
+@inject IPluginSettings   Settings
+@inject NavigationManager Nav
+@inherits TrionComponentBase
+
+
+<MudMenu @ref="_menu" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" OpenChanged="OnOpenChanged" MaxHeight="560">
+    <ActivatorContent>
+        <MudBadge Content="@UnreadCount" Max="9" Overlap="true" Color="Color.Error" Visible="@(UnreadCount > 0)">
+            <HeaderButton Icon="@(UnreadCount > 0 ? Icons.Material.Filled.NotificationsActive : Icons.Material.Outlined.Notifications)"
+                          Label="@BellLabel" HasPopup="menu" OnClick="e => context.ToggleAsync(e)" />
+        </MudBadge>
+    </ActivatorContent>
+    <ChildContent>
+        <MudStack Row="true" Justify="Justify.SpaceBetween" AlignItems="AlignItems.Center" Class="px-4 py-1">
+            <MudText Typo="Typo.subtitle1"><b>@T("News")</b></MudText>
+            <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" Disabled="@(UnreadCount == 0)"
+                       OnClick="MarkAllReadAsync">@T("Mark all as read")</MudButton>
+        </MudStack>
+        <MudDivider />
+        @if (_items.Count == 0)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Align="Align.Center" Class="pa-6">@(_loaded ? T("No news yet.") : T("Loading..."))</MudText>
+        }
+        @foreach (var item in _items)
+        {
+            var unread = _state?.IsUnread(item) == true;
+            <MudMenuItem OnClick="() => OpenAsync(item)" aria-label="@(unread ? T("Unread: {0}", item.Title) : item.Title)">
+                <MudStack Row="true" AlignItems="AlignItems.Start" Spacing="2">
+                    <MudIcon Icon="@(unread ? Icons.Material.Filled.Circle : Icons.Material.Outlined.Circle)" Size="Size.Small"
+                             Color="@(unread ? Color.Primary : Color.Default)" Class="mt-1" />
+                    <MudStack Spacing="0">
+                        <MudText Typo="@(unread ? Typo.subtitle2 : Typo.body2)">@Short(item.Title, 60)</MudText>
+                        @if (!string.IsNullOrWhiteSpace(item.Summary))
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@Short(item.Summary, 90)</MudText>
+                        }
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">@Meta(item)</MudText>
+                    </MudStack>
+                    <MudSpacer />
+                    <span @onclick:stopPropagation="true">
+                        <MudIconButton Size="Size.Small" Icon="@(unread ? Icons.Material.Filled.Done : Icons.Material.Outlined.MarkEmailUnread)"
+                                       title="@(unread ? T("Mark as read") : T("Mark as unread"))"
+                                       aria-label="@(unread ? T("Mark as read: {0}", item.Title) : T("Mark as unread: {0}", item.Title))"
+                                       OnClick="() => ToggleAsync(item, unread)" />
+                    </span>
+                </MudStack>
+            </MudMenuItem>
+        }
+        <MudDivider />
+        <MudMenuItem Href="news" Icon="@Icons.Material.Filled.Newspaper">@T("See all news")</MudMenuItem>
+    </ChildContent>
+</MudMenu>
+
+@code {
+    private const int Shown = 15;
+
+    private MudMenu? _menu;
+    private IReadOnlyList<NewsItem> _items = [];
+    private NewsInbox.State? _state;
+    private bool _loaded;
+
+    private int UnreadCount => _state is null ? 0 : _items.Count(_state.IsUnread);
+
+    private string BellLabel => UnreadCount switch
+    {
+        0 => T("News: nothing new"),
+        1 => T("News: 1 unread post"),
+        var n => T("News: {0} unread posts", n),
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        NewsInbox.Changed += OnInboxChanged;
+        WhenDisposed(() => NewsInbox.Changed -= OnInboxChanged);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        // Cheap to repeat: the host answers from its cache while Phoenix says "not modified"
+        var news = await Phoenix.GetNewsAsync(Shown);
+        _items  = news.OrderByDescending(n => n.Id).ToArray();
+        _state  = await NewsInbox.GetAsync(Settings);
+        _loaded = true;
+    }
+
+    private void OnInboxChanged() => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task OnOpenChanged(bool open)
+    {
+        if (open) await LoadAsync();
+    }
+
+    private async Task OpenAsync(NewsItem item)
+    {
+        if (_state?.IsUnread(item) == true) await NewsInbox.MarkReadAsync(Settings, item.Id);
+        if (_menu is not null) await _menu.CloseMenuAsync();
+        Nav.NavigateTo($"news#news-{item.Id}");
+    }
+
+    private Task CloseAsync() => _menu?.CloseMenuAsync() ?? Task.CompletedTask;
+
+    private Task ToggleAsync(NewsItem item, bool unread) =>
+        unread ? NewsInbox.MarkReadAsync(Settings, item.Id) : NewsInbox.MarkUnreadAsync(Settings, item.Id);
+
+    private Task MarkAllReadAsync() =>
+        _items.Count == 0 ? Task.CompletedTask : NewsInbox.MarkAllReadAsync(Settings, _items.Max(i => i.Id));
+
+    // The menu is as wide as its text: long titles and summaries are cut
+    private static string Short(string text, int max) => text.Length <= max ? text : text[..(max - 1)].TrimEnd() + "…";
+
+    private static string Meta(NewsItem item)
+    {
+        var when = DateTimeOffset.TryParse(item.PublishedAt, out var d) ? MetricsFormatter.FormatDaysAgo(d) : item.PublishedAt;
+        return string.Join(" · ", new[] { item.Category, when }.Where(s => !string.IsNullOrWhiteSpace(s)));
+    }
+}

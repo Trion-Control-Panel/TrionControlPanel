@@ -1,0 +1,64 @@
+@page "/supporters"
+
+@inject IPhoenixContent Phoenix
+@inherits TrionComponentBase
+
+<PageTitle>@T("Supporters") - Trion</PageTitle>
+
+<PageHeader Title="@T("Supporters")" Eyebrow="Trion"
+            Helper="@(!_loading && _total > 0 ? T("{0} people keep Trion going. Thank you.", _total) : T("The people who keep Trion going. Thank you."))">
+    <Actions>
+        <MudIconButton Icon="@Icons.Material.Filled.Refresh" title="@T("Refresh")" Disabled="_loading" OnClick="LoadAsync" />
+    </Actions>
+</PageHeader>
+
+@if (_goal is { IsConfigured: true } goal)
+{
+    <SettingsCard Title="@T("Donation goal")" Icon="@Icons.Material.Filled.Favorite">
+        <Actions>
+            <MudText Typo="Typo.body2">@goal.Raised.ToString("0.##") / @goal.Goal.ToString("0.##") @goal.Currency</MudText>
+        </Actions>
+        <ChildContent>
+        <MudProgressLinear Value="@goal.Percent" Color="Color.Primary" Rounded="true" Size="Size.Large" Class="my-2" />
+        @if (!string.IsNullOrWhiteSpace(goal.SupportUrl))
+        {
+            <MudButton Href="@goal.SupportUrl" Target="_blank" Variant="Variant.Filled" Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Favorite">@T("Support Trion")</MudButton>
+        }
+        </ChildContent>
+    </SettingsCard>
+}
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_total == 0)
+{
+    <EmptyState Icon="@Icons.Material.Filled.Favorite" Text="@T("No supporters to show yet, or Phoenix could not be reached.")" />
+}
+else
+{
+    <SupporterWall Supporters="_all" />
+}
+
+@code {
+    private IReadOnlyList<SupporterEntry> _all = [];
+    private DonationGoal? _goal;
+    private int  _total;
+    private bool _loading = true;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        var supportersTask = Phoenix.GetSupportersAsync();
+        var goalTask       = Phoenix.GetDonationGoalAsync();
+
+        _all    = await supportersTask;
+        _goal   = await goalTask;
+        _total  = SupporterWall.Shown(_all);
+        _loading = false;
+    }
+}

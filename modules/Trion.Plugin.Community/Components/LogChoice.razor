@@ -1,0 +1,31 @@
+@* "Attach today's log files" with what that sends: used by a new report and by an answer to the team. *@
+@inherits TrionComponentBase
+
+<MudCheckBox T="bool" Value="Attach" ValueChanged="OnChanged" Color="Color.Primary" Class="mb-1"
+             Label="@T("Attach today's log files")" />
+<HelpText>
+    @T("Today's log of Trion and of Trion Agent (which holds the game servers' output on Windows), and your system's version, language and code page. They can contain folder names, server names and IP addresses; they are seen only by the Trion team.")
+</HelpText>
+@if (Attach && Files.Count > 0)
+{
+    <MudList T="string" Dense="true" Class="mb-3">
+        @foreach (var f in Files)
+        {
+            <MudListItem T="string" Icon="@Icons.Material.Filled.Description">
+                <MudText Typo="Typo.body2">@f.Name <MudText Typo="Typo.caption" Color="Color.Secondary" Inline="true">@MetricsFormatter.FormatBytes(f.Bytes)</MudText></MudText>
+            </MudListItem>
+        }
+    </MudList>
+}
+else
+{
+    <div class="mb-3"></div>
+}
+
+@code {
+    [Parameter] public bool Attach { get; set; }
+    [Parameter] public EventCallback<bool> AttachChanged { get; set; }
+    [Parameter] public IReadOnlyList<BugReportLogFile> Files { get; set; } = [];
+
+    private Task OnChanged(bool value) => AttachChanged.InvokeAsync(value);
+}
