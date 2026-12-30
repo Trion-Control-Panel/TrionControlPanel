@@ -13,7 +13,7 @@ Trion and talks to the host only through the SDK in this repository (`src/Trion.
 | Custom Servers | Add a server you set up yourself, by folder |
 | Infrastructure | MySQL: install, versions, configuration |
 | Web Server | nginx and PHP, certificates (also Let's Encrypt), and a website for your players |
-| Database Access / Database Editor | The game's accounts and databases |
+| Database Access / Database Editor | The game's accounts and realms, bans, tickets and the players online |
 | Firewall, Fail2ban (Linux) | The server's firewall and protection against repeated sign-in attempts |
 | DDNS | Keeps a dynamic DNS name pointed at your address |
 | Event Log, Community | What happened on the server; news, bug reports, supporters |
