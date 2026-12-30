@@ -8,7 +8,7 @@
 
 <PageTitle>@T("Database Editor") - Trion</PageTitle>
 
-<PageHeader Title="@T("Database Editor")" Helper="@T("Realms and accounts in your game server's auth database.")" />
+<PageHeader Title="@T("Database Editor")" Helper="@T("Realms, accounts, bans, tickets and the players online of your game server.")" />
 
 @if (_loading)
 {
@@ -43,12 +43,21 @@ else
     }
     else if (_connection is not null)
     {
-        <MudTabs @bind-ActivePanelIndex="_tab" Elevation="2" Rounded="true" TabPanelsClass="pa-4">
+        <MudTabs @bind-ActivePanelIndex="_tab" Elevation="2" Rounded="true" TabPanelsClass="pa-4" KeepPanelsAlive="false">
             <MudTabPanel Text="@T("Realms")" Icon="@Icons.Material.Filled.Public">
                 <RealmsTab @key="_version" />
             </MudTabPanel>
             <MudTabPanel Text="@T("Accounts")" Icon="@Icons.Material.Filled.ManageAccounts">
                 <AccountsTab @key="_version" />
+            </MudTabPanel>
+            <MudTabPanel Text="@T("Players online")" Icon="@Icons.Material.Filled.Groups">
+                <OnlineTab @key="_version" Server="@(_server ?? "")" />
+            </MudTabPanel>
+            <MudTabPanel Text="@T("Bans")" Icon="@Icons.Material.Filled.Gavel">
+                <BansTab @key="_version" Server="@(_server ?? "")" />
+            </MudTabPanel>
+            <MudTabPanel Text="@T("Tickets")" Icon="@Icons.Material.Filled.ConfirmationNumber">
+                <TicketsTab @key="_version" Server="@(_server ?? "")" />
             </MudTabPanel>
         </MudTabs>
     }

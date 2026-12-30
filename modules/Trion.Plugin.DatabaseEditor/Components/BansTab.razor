@@ -1,0 +1,205 @@
+@* Bans on accounts and addresses, in the game server's login database: the list in force, a new ban, lifting one,
+   and the list as CSV. Through IGameModeration (the Database Access module). *@
+@inject IServiceProvider Services
+@inject ISnackbar        Snackbar
+@inject IDialogService   Dialogs
+@inherits TrionComponentBase
+
+@if (_problem is not null)
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-4">@_problem</MudAlert>
+}
+@if (_moderation is not null)
+{
+    <MudGrid Spacing="3">
+        <MudItem xs="12" lg="4">
+            <CardStack>
+                <SettingsCard Title="@T("Ban an account")" Icon="@Icons.Material.Filled.PersonOff">
+                    <MudTextField @bind-Value="_account" Label="@T("Account name, or e-mail address on Battle.net cores")" Variant="Variant.Outlined"
+                                  MaxLength="128" Immediate="true" Class="mb-2" />
+                    <MudSelect T="int" @bind-Value="_accountLength" Label="@T("For how long")" Variant="Variant.Outlined" Class="mb-2">
+                        @foreach (var (hours, name) in Lengths)
+                        {
+                            <MudSelectItem Value="hours">@name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudTextField @bind-Value="_accountReason" Label="@T("Reason")" Variant="Variant.Outlined" MaxLength="200" Immediate="true" Class="mb-3" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" FullWidth="true" StartIcon="@Icons.Material.Filled.Block"
+                               Disabled="@(Busy || string.IsNullOrWhiteSpace(_account))" OnClick="BanAccountAsync">@T("Ban account")</MudButton>
+                    <HelpText>@T("The login server refuses the account from now on. A player who is in the world stays until they leave.")</HelpText>
+                </SettingsCard>
+
+                <SettingsCard Title="@T("Ban an address")" Icon="@Icons.Material.Filled.PublicOff">
+                    <MudTextField @bind-Value="_address" Label="@T("IP address")" Variant="Variant.Outlined" MaxLength="45" Immediate="true"
+                                  Placeholder="203.0.113.7" Class="mb-2" />
+                    <MudSelect T="int" @bind-Value="_addressLength" Label="@T("For how long")" Variant="Variant.Outlined" Class="mb-2">
+                        @foreach (var (hours, name) in Lengths)
+                        {
+                            <MudSelectItem Value="hours">@name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudTextField @bind-Value="_addressReason" Label="@T("Reason")" Variant="Variant.Outlined" MaxLength="200" Immediate="true" Class="mb-3" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" FullWidth="true" StartIcon="@Icons.Material.Filled.Block"
+                               Disabled="@(Busy || string.IsNullOrWhiteSpace(_address))" OnClick="BanAddressAsync">@T("Ban address")</MudButton>
+                </SettingsCard>
+            </CardStack>
+        </MudItem>
+
+        <MudItem xs="12" lg="8">
+            <SettingsCard Title="@T("Bans in force")" Icon="@Icons.Material.Filled.Gavel">
+                <Actions>
+                    <MudIconButton Icon="@Icons.Material.Filled.Refresh" title="@T("Refresh")" Disabled="Busy" OnClick="LoadAsync" />
+                    @if (_bans.Count > 0)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download"
+                                   Href="@_csv" download="bans.csv">@T("Export CSV")</MudButton>
+                    }
+                </Actions>
+                <ChildContent>
+                    <MudTable Items="_bans" Dense="true" Hover="true" T="GameBan" Loading="_loading" RowsPerPage="25">
+                        <HeaderContent>
+                            <MudTh>@T("What")</MudTh>
+                            <MudTh><MudTableSortLabel T="GameBan" SortBy="b => b.Target">@T("Who")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="GameBan" SortBy="b => b.From" InitialDirection="SortDirection.Descending">@T("Since")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="GameBan" SortBy="b => b.Until ?? DateTime.MaxValue">@T("Until")</MudTableSortLabel></MudTh>
+                            <MudTh>@T("By")</MudTh>
+                            <MudTh>@T("Reason")</MudTh>
+                            <MudTh></MudTh>
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd>@KindName(context.Kind)</MudTd>
+                            <MudTd>@context.Target</MudTd>
+                            <MudTd>@When(context.From)</MudTd>
+                            <MudTd>
+                                @if (context.Until is { } until)
+                                {
+                                    @When(until)
+                                }
+                                else
+                                {
+                                    <StatusBadge State="StatusState.Down" Text="@T("Never ends")" />
+                                }
+                            </MudTd>
+                            <MudTd>@context.By</MudTd>
+                            <MudTd>@context.Reason</MudTd>
+                            <MudTd>
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="Busy"
+                                           OnClick="() => UnbanAsync(context)">@T("Lift")</MudButton>
+                            </MudTd>
+                        </RowTemplate>
+                        <NoRecordsContent>
+                            <EmptyState Compact="true" Icon="@Icons.Material.Filled.Gavel" Text="@T("No account and no address is banned.")" />
+                        </NoRecordsContent>
+                        <PagerContent>
+                            @if (_bans.Count > 25)
+                            {
+                                <MudTablePager RowsPerPageString="@T("Rows per page")" />
+                            }
+                        </PagerContent>
+                    </MudTable>
+                </ChildContent>
+            </SettingsCard>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    /// <summary>The game server's slug.</summary>
+    [Parameter, EditorRequired] public string Server { get; set; } = "";
+
+    private IGameModeration?        _moderation;
+    private IReadOnlyList<GameBan>  _bans = [];
+    private string?                 _problem;
+    private bool                    _loading = true;
+    private string                  _csv = "";
+
+    private string _account = "", _accountReason = "";
+    private string _address = "", _addressReason = "";
+    private int    _accountLength = 24, _addressLength = 24;
+
+    // Hours; 0 = for good. Not static: the names are in the language of whoever looks at the page
+    private (int Hours, string Name)[] Lengths =>
+    [
+        (1, T("1 hour")), (24, T("1 day")), (24 * 7, T("7 days")), (24 * 30, T("30 days")), (24 * 365, T("1 year")), (0, T("For good")),
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _moderation = Services.GetService(typeof(IGameModeration)) as IGameModeration;
+        if (_moderation is null)
+        {
+            _problem = T("Bans, tickets and the players online come from the Database Access module, version 1.3 or newer: update it in Modules, then restart Trion.");
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _bans    = await _moderation!.GetBansAsync(Server, Disposing);
+            _problem = null;
+            _csv = CsvText.DataUri(CsvText.Build(
+                [T("What"), T("Who"), T("Since"), T("Until"), T("By"), T("Reason")],
+                _bans.Select(b => new[]
+                {
+                    KindName(b.Kind), b.Target, When(b.From), b.Until is { } until ? When(until) : T("Never ends"), b.By, b.Reason,
+                })));
+        }
+        catch (GameDataUnavailableException e)
+        {
+            _problem = e.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private Task BanAccountAsync() => ApplyAsync(
+        () => _moderation!.BanAccountAsync(Server, _account, Length(_accountLength), _accountReason),
+        T("Account '{0}' is banned.", _account.Trim()),
+        () => { _account = ""; _accountReason = ""; });
+
+    private Task BanAddressAsync() => ApplyAsync(
+        () => _moderation!.BanAddressAsync(Server, _address, Length(_addressLength), _addressReason),
+        T("Address {0} is banned.", _address.Trim()),
+        () => { _address = ""; _addressReason = ""; });
+
+    private async Task UnbanAsync(GameBan ban)
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Lift the ban"),
+                T("Lift the ban on {0}? They can sign in again at once.", ban.Target),
+                yesText: T("Lift the ban"), cancelText: T("Cancel")) != true)
+            return;
+        await ApplyAsync(() => _moderation!.UnbanAsync(Server, ban), T("The ban on {0} is lifted.", ban.Target), () => { });
+    }
+
+    // Named ApplyAsync because the base class has a RunAsync of its own
+    private Task ApplyAsync(Func<Task<GameResult>> work, string success, Action clear) => RunAsync(async () =>
+    {
+        var result = await work();
+        if (!result.Ok)
+        {
+            Snackbar.Add(T(result.Message), Severity.Error);
+            return;
+        }
+        Snackbar.Add(success, Severity.Success);
+        clear();
+        await LoadAsync();
+    }, e => Snackbar.Add(e.Message, Severity.Error));
+
+    private static TimeSpan? Length(int hours) => hours == 0 ? null : TimeSpan.FromHours(hours);
+
+    private string KindName(GameBanKind kind) => kind switch
+    {
+        GameBanKind.Address          => T("Address"),
+        GameBanKind.BattleNetAccount => T("Battle.net account"),
+        _                            => T("Account"),
+    };
+
+    private static string When(DateTime utc) =>
+        DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+}

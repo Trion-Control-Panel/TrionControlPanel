@@ -1,0 +1,194 @@
+@* The tickets players wrote in the game, from the characters database: read them, export them, and (only while
+   the world server is stopped, since a running one keeps them in memory) close or delete them. Through
+   IGameModeration (the Database Access module). *@
+@inject IServiceProvider Services
+@inject ISnackbar        Snackbar
+@inject IDialogService   Dialogs
+@inherits TrionComponentBase
+
+@if (_problem is not null)
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-4">@_problem</MudAlert>
+}
+@if (_moderation is not null && _tickets is not null)
+{
+    @if (!_tickets.Supported)
+    {
+        <EmptyState Icon="@Icons.Material.Filled.ConfirmationNumber"
+                    Text="@T("This server's core keeps its tickets in tables Trion does not know yet (AzerothCore and TrinityCore are read).")" />
+    }
+    else
+    {
+        <MudGrid Spacing="3">
+            <MudItem xs="12" lg="@(_open is null ? 12 : 7)">
+                <SettingsCard Title="@T("Tickets")" Icon="@Icons.Material.Filled.ConfirmationNumber">
+                    <Actions>
+                        <MudSwitch T="bool" Value="_closedToo" ValueChanged="ShowClosedAsync" Color="Color.Primary" Label="@T("Closed ones too")" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Refresh" title="@T("Refresh")" Disabled="Busy" OnClick="LoadAsync" />
+                        @if (_tickets.Items.Count > 0)
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download"
+                                       Href="@_csv" download="tickets.csv">@T("Export CSV")</MudButton>
+                        }
+                    </Actions>
+                    <ChildContent>
+                        @if (!_tickets.CanChange)
+                        {
+                            <HelpText>@T("The world server is running: it keeps the tickets in memory, so they can be read here but closed or deleted only while it is stopped. In the game, a game master uses the .ticket commands.")</HelpText>
+                        }
+                        <MudTable Items="_tickets.Items" Dense="true" Hover="true" T="GameTicket" Loading="_loading" RowsPerPage="25"
+                                  OnRowClick="@(e => _open = e.Item)">
+                            <HeaderContent>
+                                <MudTh>@T("Id")</MudTh>
+                                <MudTh>@T("Kind")</MudTh>
+                                <MudTh><MudTableSortLabel T="GameTicket" SortBy="t => t.Player">@T("Character")</MudTableSortLabel></MudTh>
+                                <MudTh><MudTableSortLabel T="GameTicket" SortBy="t => t.Created ?? DateTime.MinValue" InitialDirection="SortDirection.Descending">@T("Written")</MudTableSortLabel></MudTh>
+                                <MudTh>@T("State")</MudTh>
+                                <MudTh>@T("Text")</MudTh>
+                            </HeaderContent>
+                            <RowTemplate>
+                                <MudTd>@context.Id</MudTd>
+                                <MudTd>@KindName(context.Kind)</MudTd>
+                                <MudTd>@context.Player</MudTd>
+                                <MudTd>@When(context.Created)</MudTd>
+                                <MudTd><StatusBadge State="@(context.Open ? StatusState.Busy : StatusState.Neutral)" Text="@(context.Open ? T("Open") : T("Closed"))" /></MudTd>
+                                <MudTd>@Short(context.Text)</MudTd>
+                            </RowTemplate>
+                            <NoRecordsContent>
+                                <EmptyState Compact="true" Icon="@Icons.Material.Filled.ConfirmationNumber"
+                                            Text="@(_closedToo ? T("No tickets.") : T("No open tickets."))" />
+                            </NoRecordsContent>
+                            <PagerContent>
+                                @if (_tickets.Items.Count > 25)
+                                {
+                                    <MudTablePager RowsPerPageString="@T("Rows per page")" />
+                                }
+                            </PagerContent>
+                        </MudTable>
+                    </ChildContent>
+                </SettingsCard>
+            </MudItem>
+
+            @if (_open is { } ticket)
+            {
+                <MudItem xs="12" lg="5">
+                    <SettingsCard Title="@T("{0} #{1} from {2}", KindName(ticket.Kind), ticket.Id, ticket.Player)" Icon="@Icons.Material.Filled.Article">
+                        <Actions>
+                            <MudIconButton Icon="@Icons.Material.Filled.Close" title="@T("Close this view")" OnClick="() => _open = null" />
+                        </Actions>
+                        <ChildContent>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@When(ticket.Created)</MudText>
+                            <MudTextField T="string" Value="@ticket.Text" Label="@T("Text")" Variant="Variant.Outlined" ReadOnly="true" Lines="8" Class="mt-2 mb-2" />
+                            @if (ticket.Comment.Length > 0)
+                            {
+                                <MudTextField T="string" Value="@ticket.Comment" Label="@T("Game master's note")" Variant="Variant.Outlined" ReadOnly="true" Lines="3" Class="mb-2" />
+                            }
+                            @if (ticket.Response.Length > 0)
+                            {
+                                <MudTextField T="string" Value="@ticket.Response" Label="@T("Answer to the player")" Variant="Variant.Outlined" ReadOnly="true" Lines="3" Class="mb-2" />
+                            }
+                            <MudStack Row="true" Spacing="2" Class="mt-2">
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Done"
+                                           Disabled="@(Busy || !_tickets.CanChange || !ticket.Open)" OnClick="() => CloseAsync(ticket)">@T("Mark closed")</MudButton>
+                                <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
+                                           Disabled="@(Busy || !_tickets.CanChange)" OnClick="() => DeleteAsync(ticket)">@T("Delete")</MudButton>
+                            </MudStack>
+                        </ChildContent>
+                    </SettingsCard>
+                </MudItem>
+            }
+        </MudGrid>
+    }
+}
+
+@code {
+    /// <summary>The game server's slug.</summary>
+    [Parameter, EditorRequired] public string Server { get; set; } = "";
+
+    private IGameModeration? _moderation;
+    private GameTickets?     _tickets;
+    private GameTicket?      _open;
+    private string?          _problem;
+    private bool             _loading = true, _closedToo;
+    private string           _csv = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _moderation = Services.GetService(typeof(IGameModeration)) as IGameModeration;
+        if (_moderation is null)
+        {
+            _problem = T("Bans, tickets and the players online come from the Database Access module, version 1.3 or newer: update it in Modules, then restart Trion.");
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private Task ShowClosedAsync(bool closedToo)
+    {
+        _closedToo = closedToo;
+        return LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _tickets = await _moderation!.GetTicketsAsync(Server, _closedToo, Disposing);
+            _problem = null;
+            if (_open is { } was) _open = _tickets.Items.FirstOrDefault(t => t.Kind == was.Kind && t.Id == was.Id);
+            _csv = CsvText.DataUri(CsvText.Build(
+                [T("Id"), T("Kind"), T("Character"), T("Written"), T("State"), T("Text"), T("Game master's note"), T("Answer to the player")],
+                _tickets.Items.Select(t => new[]
+                {
+                    t.Id.ToString(), KindName(t.Kind), t.Player, When(t.Created), t.Open ? T("Open") : T("Closed"), t.Text, t.Comment, t.Response,
+                })));
+        }
+        catch (GameDataUnavailableException e)
+        {
+            _problem = e.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private Task CloseAsync(GameTicket ticket) => ApplyAsync(
+        () => _moderation!.CloseTicketAsync(Server, ticket.Kind, ticket.Id), T("Ticket #{0} is closed.", ticket.Id));
+
+    private async Task DeleteAsync(GameTicket ticket)
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Delete ticket"),
+                T("Delete ticket #{0} from {1}? It cannot be brought back.", ticket.Id, ticket.Player),
+                yesText: T("Delete"), cancelText: T("Cancel")) != true)
+            return;
+        await ApplyAsync(() => _moderation!.DeleteTicketAsync(Server, ticket.Kind, ticket.Id), T("Ticket #{0} is deleted.", ticket.Id));
+    }
+
+    // Named ApplyAsync because the base class has a RunAsync of its own
+    private Task ApplyAsync(Func<Task<GameResult>> work, string success) => RunAsync(async () =>
+    {
+        var result = await work();
+        Snackbar.Add(result.Ok ? success : T(result.Message), result.Ok ? Severity.Success : Severity.Error);
+        await LoadAsync();
+    }, e => Snackbar.Add(e.Message, Severity.Error));
+
+    private string KindName(string kind) => kind switch
+    {
+        "bug"        => T("Bug report"),
+        "complaint"  => T("Complaint"),
+        "suggestion" => T("Suggestion"),
+        _            => T("Ticket"),
+    };
+
+    private static string Short(string text)
+    {
+        text = text.ReplaceLineEndings(" ").Trim();
+        return text.Length <= 90 ? text : text[..90] + "...";
+    }
+
+    private static string When(DateTime? utc) => utc is { } at
+        ? DateTime.SpecifyKind(at, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)
+        : "";
+}

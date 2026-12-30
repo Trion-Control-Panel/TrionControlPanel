@@ -1,7 +1,7 @@
 {
   "slug": "database-editor",
   "name": "Database Editor",
-  "description": "Edit the emulator realmlist and manage game accounts, GM levels and passwords.",
+  "description": "Realms, game accounts, GM levels and passwords, bans, tickets and the players online of your game servers.",
   "author": "Trion",
   "requires": [
     "database-access"

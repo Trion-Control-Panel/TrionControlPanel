@@ -14,7 +14,7 @@ public sealed class DatabaseEditorPlugin : ITrionPlugin
 {
     public string Name        => "Database Editor";
     public string Version     => typeof(DatabaseEditorPlugin).Assembly.GetName().Version?.ToString() ?? "0.0.0.0";
-    public string Description => "Edit the emulator realmlist and manage game accounts, GM levels and passwords.";
+    public string Description => "Realms, game accounts, GM levels and passwords, bans, tickets and the players online of your game servers.";
     public string Author      => "Trion";
     public string Slug        => "database-editor";
 

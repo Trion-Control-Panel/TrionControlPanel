@@ -1,0 +1,226 @@
+@* Who is in the world right now, read every five seconds: the number over the last ten minutes, the players'
+   latency where the core writes it, and the list. Through IGameModeration (the Database Access module). *@
+@inject IServiceProvider Services
+@inject IThemeState      ThemeState
+@inherits TrionComponentBase
+
+@if (_problem is not null)
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-4">@_problem</MudAlert>
+}
+else if (_now is null)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" />
+}
+else
+{
+    @if (!_now.ServerAnswers)
+    {
+        <MudAlert Severity="Severity.Info" Class="mb-4">@T("The world server is not running, so nobody is online.")</MudAlert>
+    }
+
+    <MudGrid Spacing="3">
+        <MudItem xs="12" md="6">
+            <SettingsCard Title="@T("Players online")" Icon="@Icons.Material.Filled.Groups">
+                <Actions>
+                    <MudText Typo="Typo.subtitle2" Color="Color.Primary">@_now.Players.Count</MudText>
+                </Actions>
+                <ChildContent>
+                    <MudChart ChartType="ChartType.Line" ChartSeries="@_playerSeries" ChartLabels="@_labels"
+                              Width="100%" Height="150px" MatchBoundsToSize="true" ChartOptions="@_playerOptions" />
+                    <HelpText>@T("The last ten minutes, read every 5 seconds while this page is open.")</HelpText>
+                </ChildContent>
+            </SettingsCard>
+        </MudItem>
+        <MudItem xs="12" md="6">
+            <SettingsCard Title="@T("Latency")" Icon="@Icons.Material.Filled.NetworkCheck">
+                <Actions>
+                    @if (_now.HasLatency && _now.Players.Count > 0)
+                    {
+                        <MudText Typo="Typo.subtitle2" Color="Color.Primary">@T("{0} ms on average", Average(_now))</MudText>
+                    }
+                </Actions>
+                <ChildContent>
+                    @if (_now.HasLatency)
+                    {
+                        <MudChart ChartType="ChartType.Line" ChartSeries="@_latencySeries" ChartLabels="@_labels"
+                                  Width="100%" Height="150px" MatchBoundsToSize="true" ChartOptions="@_latencyOptions" />
+                        <HelpText>@T("The average and the highest latency of the players online, as the world server writes it to its database.")</HelpText>
+                    }
+                    else
+                    {
+                        <EmptyState Compact="true" Icon="@Icons.Material.Filled.NetworkCheck"
+                                    Text="@T("This server's core does not write its players' latency to the database.")" />
+                    }
+                </ChildContent>
+            </SettingsCard>
+        </MudItem>
+        <MudItem xs="12">
+            <SettingsCard Title="@T("Who is online")" Icon="@Icons.Material.Filled.Person">
+                <Actions>
+                    @if (_now.Players.Count > 0)
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download"
+                                   Href="@_csv" download="players-online.csv">@T("Export CSV")</MudButton>
+                    }
+                </Actions>
+                <ChildContent>
+                    <MudTable Items="_now.Players" Dense="true" Hover="true" T="OnlinePlayer" RowsPerPage="25">
+                        <HeaderContent>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Name" InitialDirection="SortDirection.Ascending">@T("Character")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Level">@T("Level")</MudTableSortLabel></MudTh>
+                            <MudTh>@T("Race")</MudTh>
+                            <MudTh>@T("Class")</MudTh>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Account">@T("Account")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Map">@T("Map")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Zone">@T("Zone")</MudTableSortLabel></MudTh>
+                            @if (_now.HasLatency)
+                            {
+                                <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.LatencyMs ?? 0">@T("Latency")</MudTableSortLabel></MudTh>
+                            }
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd>@context.Name</MudTd>
+                            <MudTd>@context.Level</MudTd>
+                            <MudTd>@T(GameNames.Race(context.Race))</MudTd>
+                            <MudTd>@T(GameNames.Class(context.Class))</MudTd>
+                            <MudTd>@context.Account</MudTd>
+                            <MudTd>@context.Map</MudTd>
+                            <MudTd>@context.Zone</MudTd>
+                            @if (_now.HasLatency)
+                            {
+                                <MudTd><StatusBadge State="@LatencyState(context.LatencyMs)" Text="@T("{0} ms", context.LatencyMs ?? 0)" /></MudTd>
+                            }
+                        </RowTemplate>
+                        <NoRecordsContent>
+                            <EmptyState Compact="true" Icon="@Icons.Material.Filled.Groups" Text="@T("Nobody is online right now.")" />
+                        </NoRecordsContent>
+                        <PagerContent>
+                            @if (_now.Players.Count > 25)
+                            {
+                                <MudTablePager RowsPerPageString="@T("Rows per page")" />
+                            }
+                        </PagerContent>
+                    </MudTable>
+                </ChildContent>
+            </SettingsCard>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    /// <summary>The game server's slug.</summary>
+    [Parameter, EditorRequired] public string Server { get; set; } = "";
+
+    private const int HistoryCap = 120;   // ten minutes of 5-second samples
+
+    private IGameModeration? _moderation;
+    private OnlinePlayers?   _now;
+    private string?          _problem;
+    private string           _csv = "";
+
+    private readonly List<double> _players = [], _average = [], _highest = [];
+    private List<MudBlazor.ChartSeries<double>> _playerSeries = [], _latencySeries = [];
+    private string[]         _labels = [];
+    private LineChartOptions _playerOptions = new(), _latencyOptions = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _moderation = Services.GetService(typeof(IGameModeration)) as IGameModeration;
+        if (_moderation is null)
+        {
+            _problem = T("Bans, tickets and the players online come from the Database Access module, version 1.3 or newer: update it in Modules, then restart Trion.");
+            return;
+        }
+
+        // A line chart needs a few points to draw: start from zeros
+        for (var i = 0; i < 4; i++) { _players.Add(0); _average.Add(0); _highest.Add(0); }
+        RebuildOptions();
+        ThemeState.OnChanged += OnThemeChanged;
+        WhenDisposed(() => ThemeState.OnChanged -= OnThemeChanged);
+
+        await LoadAsync();
+        Every(TimeSpan.FromSeconds(5), LoadAsync);
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _now     = await _moderation!.GetOnlinePlayersAsync(Server, Disposing);
+            _problem = null;
+        }
+        catch (GameDataUnavailableException e)
+        {
+            _problem = e.Message;
+            return;
+        }
+
+        var pings = _now.Players.Where(p => p.LatencyMs is not null).Select(p => (double)p.LatencyMs!.Value).ToList();
+        Push(_players, _now.Players.Count);
+        Push(_average, pings.Count == 0 ? 0 : Math.Round(pings.Average()));
+        Push(_highest, pings.Count == 0 ? 0 : pings.Max());
+
+        _labels        = new string[_players.Count];
+        _playerSeries  = [Series(T("Players online"), _players, "")];
+        _latencySeries = [Series(T("Average"), _average, " ms"), Series(T("Highest"), _highest, " ms")];
+        _csv = CsvText.DataUri(CsvText.Build(
+            [T("Character"), T("Level"), T("Race"), T("Class"), T("Account"), T("Map"), T("Zone"), T("Latency")],
+            _now.Players.Select(p => new[]
+            {
+                p.Name, p.Level.ToString(), T(GameNames.Race(p.Race)), T(GameNames.Class(p.Class)), p.Account,
+                p.Map.ToString(), p.Zone.ToString(), p.LatencyMs?.ToString() ?? "",
+            })));
+    }
+
+    private static int Average(OnlinePlayers now)
+    {
+        var pings = now.Players.Where(p => p.LatencyMs is not null).Select(p => p.LatencyMs!.Value).ToList();
+        return pings.Count == 0 ? 0 : (int)Math.Round(pings.Average());
+    }
+
+    // Good under 150 ms, noticeable to 300, bad above
+    private static StatusState LatencyState(int? ms) => ms switch
+    {
+        null   => StatusState.Neutral,
+        < 150  => StatusState.Up,
+        < 300  => StatusState.Busy,
+        _      => StatusState.Down,
+    };
+
+    private static void Push(List<double> buffer, double value)
+    {
+        buffer.Add(value);
+        if (buffer.Count > HistoryCap) buffer.RemoveAt(0);
+    }
+
+    private static MudBlazor.ChartSeries<double> Series(string name, List<double> buffer, string unit) => new()
+    {
+        Name                = name,
+        Data                = new MudBlazor.ChartData<double>(buffer.ToArray()),
+        TooltipYValueFormat = "0",
+        TooltipTitleFormat  = "{{SERIES_NAME}}: {{Y_VALUE}}" + unit,
+    };
+
+    private void RebuildOptions()
+    {
+        _playerOptions  = Options([ThemeState.PrimaryColor], "");
+        _latencyOptions = Options([ThemeState.PrimaryColor, ThemeState.InfoColor], " ms");
+    }
+
+    private static LineChartOptions Options(string[] palette, string unit) => new()
+    {
+        InterpolationOption = InterpolationOption.Straight,   // a spline overshoots below 0
+        LineDisplayType     = LineDisplayType.Area,
+        LineStrokeWidth     = 2,
+        MaxNumYAxisTicks    = 4,
+        YAxisLines          = false,
+        XAxisLines          = false,
+        ShowLegend          = palette.Length > 1,
+        ShowToolTips        = true,
+        ChartPalette        = palette,
+        YAxisToStringFunc   = v => $"{v:0}{unit}",
+    };
+
+    private void OnThemeChanged() => Refresh(RebuildOptions);
+}
