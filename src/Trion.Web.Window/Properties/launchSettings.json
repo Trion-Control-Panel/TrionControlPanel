@@ -1,0 +1,11 @@
+{
+  "profiles": {
+    "Trion (window)": {
+      "commandName": "Project",
+      "commandLineArgs": "--install-dir ..\..\..\..\Trion.Web\bin\Debug\net10.0 --url https://localhost:56999",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

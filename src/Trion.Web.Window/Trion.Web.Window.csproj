@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Windows window for Trion Web: a WinForms form with WebView2 showing the
+       local Trion Web service, so Windows users never need a browser. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Trion</AssemblyName>
+    <RootNamespace>Trion.Web.Window</RootNamespace>
+    <ApplicationIcon>trion.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+
+    <!-- Same version source as Trion.Web: see that project for why. -->
+    <TrionVersionFile>$(MSBuildThisFileDirectory)..\..\VERSION</TrionVersionFile>
+    <Version Condition="Exists('$(TrionVersionFile)')">$([System.IO.File]::ReadAllText('$(TrionVersionFile)').Trim())</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="trion.ico" LogicalName="trion.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.16" />
+    <!-- DPAPI: the window link key is kept encrypted for this Windows user -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
+  </ItemGroup>
+
+  <!-- The package also references its WPF control, which conflicts with WinForms' WindowsBase -->
+  <Target Name="DropWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+</Project>
