@@ -1,0 +1,49 @@
+@* One row about the machine: OS, uptime, CPU, Trion version and its addresses. Everything
+   comes from HostPlatform and INetworkInfo, so it reads the same on Windows and Linux. *@
+@inherits TrionComponentBase
+
+@inject INetworkInfo Network
+
+<div class="mb-6">
+<SettingsCard Title="@T("This server")" Icon="@Icons.Material.Filled.Dns">
+    <MudGrid Spacing="3">
+    @Item(Icons.Material.Filled.Computer,
+          T("System"), HostPlatform.OsName, $"{HostPlatform.MachineName} · {HostPlatform.Architecture}")
+    @Item(Icons.Material.Filled.Schedule, T("Uptime"), MetricsFormatter.FormatDuration(HostPlatform.MachineUptime), T("since the last start"))
+    @Item(Icons.Material.Filled.Memory, T("Processor"),
+          string.IsNullOrEmpty(HostPlatform.CpuModel) ? T("{0} cores", HostPlatform.ProcessorCount) : HostPlatform.CpuModel,
+          T("{0} logical cores", HostPlatform.ProcessorCount))
+    @Item(Icons.Material.Filled.Lan, T("Addresses"), _lan ?? T("No network"), _public is null ? T("Public IP unknown") : T("Public {0}", _public))
+    @Item(Icons.Material.Filled.Verified, "Trion", $"v{HostPlatform.TrionVersion}", "Control Panel")
+    </MudGrid>
+</SettingsCard>
+</div>
+
+@code {
+    private string? _lan = "–";   // null: the machine has no address
+    private string? _public;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var lan = Network.GetLocalIpv4Addresses();
+        _lan = lan.Count > 0 ? string.Join(", ", lan) : null;
+        // The uptime line ticks once a minute
+        Every(TimeSpan.FromMinutes(1), () => { });
+        try { _public = await Network.GetPublicIpv4Async(Disposing); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or TaskCanceledException) { }
+    }
+
+    private static RenderFragment Item(string icon, string label, string value, string detail) => __builder =>
+    {
+        <MudItem xs="12" sm="6" md="4" lg="2">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <IconBadge Icon="@icon" />
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@label</MudText>
+                    <MudText Typo="Typo.subtitle2" title="@value">@value</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" title="@detail">@detail</MudText>
+                </MudStack>
+            </MudStack>
+        </MudItem>
+    };
+}

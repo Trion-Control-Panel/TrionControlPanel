@@ -1,0 +1,44 @@
+@* Used and free space per drive (Windows) or mounted file system (Linux), from
+   HostPlatform.GetDisks(). A bar turns amber from 80% and red from 90%. *@
+@inherits TrionComponentBase
+
+<SettingsCard Title="@T("Disk space")" Icon="@Icons.Material.Filled.Storage">
+    @if (_disks.Count == 0)
+    {
+        <EmptyState Compact="true" Text="@T("No disks could be read.")" />
+    }
+    else
+    {
+        <MudStack Spacing="3">
+            @foreach (var d in _disks)
+            {
+                <div>
+                    <MudStack Row="true" Justify="Justify.SpaceBetween" Spacing="2">
+                        <MudText Typo="Typo.body2"><b>@Name(d)</b></MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @T("{0} free of {1}", MetricsFormatter.FormatBytes(d.FreeBytes), MetricsFormatter.FormatBytes(d.TotalBytes))
+                        </MudText>
+                    </MudStack>
+                    <MudProgressLinear Value="d.UsedPercent" Color="@BarColor(d)" Rounded="true" Size="Size.Medium" Class="mt-1"
+                                       aria-label="@T("{0} used", d.Name)" />
+                </div>
+            }
+        </MudStack>
+    }
+</SettingsCard>
+
+@code {
+    private IReadOnlyList<Trion.Plugins.Sdk.Platform.DiskSpace> _disks = [];
+
+    protected override void OnInitialized()
+    {
+        _disks = HostPlatform.GetDisks();
+        Every(TimeSpan.FromSeconds(30), () => _disks = HostPlatform.GetDisks());
+    }
+
+    private static Color BarColor(Trion.Plugins.Sdk.Platform.DiskSpace d) =>
+        d.UsedPercent >= 90 ? Color.Error : d.UsedPercent >= 80 ? Color.Warning : Color.Primary;
+
+    private static string Name(Trion.Plugins.Sdk.Platform.DiskSpace d) =>
+        string.IsNullOrWhiteSpace(d.Label) ? d.Name : $"{d.Name} {d.Label}";
+}

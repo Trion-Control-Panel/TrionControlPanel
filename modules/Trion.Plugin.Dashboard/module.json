@@ -1,0 +1,6 @@
+{
+  "slug": "dashboard",
+  "name": "Dashboard",
+  "description": "Start page: machine info, live CPU, RAM, disk and network charts, disk space, services, and game servers with their CPU and RAM and start/stop buttons.",
+  "author": "Trion"
+}

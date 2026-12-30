@@ -1,0 +1,74 @@
+@page "/dashboard"
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices  Infra
+@inject IPluginNavRegistry       Nav
+
+<PageTitle>@T("Dashboard") - Trion</PageTitle>
+
+<PageHeader Title="@T("Dashboard")" Helper="@T("System overview and server status")" />
+
+<MachineInfo />
+
+<!-- -- Services --------------------------------------------------------- -->
+<MudText Typo="Typo.h6" Class="mb-3">@T("Service status")</MudText>
+<MudGrid Spacing="3" Class="mb-6">
+    @foreach (var s in _services)
+    {
+        var info = s.Describe();
+        <MudItem xs="12" sm="6" md="3">
+            <StatusCard Title="@s.DisplayName" Detail="@info.Text" State="@info.State"
+                        Icon="@(s.Service == InfraService.Database ? Icons.Material.Filled.Storage : Icons.Material.Filled.Language)" />
+        </MudItem>
+    }
+</MudGrid>
+
+<!-- -- System ---------------------------------------------------------- -->
+<MudText Typo="Typo.h6" Class="mb-3">@T("System")</MudText>
+<SystemCharts />
+
+<MudGrid Spacing="3" Class="mb-6">
+    <MudItem xs="12" md="6"><DiskSpace /></MudItem>
+    @* Cards other modules add (PanelPlacement.Dashboard): Server Control's game servers (started and stopped
+       there only), the Event Log's recent events *@
+    @foreach (var card in Nav.GetPanels(PanelPlacement.Dashboard))
+    {
+        <MudItem xs="12" md="6">
+            <SettingsCard Title="@(card.Title ?? "")" Icon="@card.Icon">
+                <Actions>
+                    @if (card.Href is not null)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" Href="@card.Href">
+                            @(Nav.Items.FirstOrDefault(i => i.Href == card.Href)?.Label ?? T("Open"))
+                        </MudButton>
+                    }
+                </Actions>
+                <ChildContent>
+                    <DynamicComponent Type="card.Component" />
+                </ChildContent>
+            </SettingsCard>
+        </MudItem>
+    }
+</MudGrid>
+
+@code {
+    private IReadOnlyList<InfraServiceStatus> _services = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        Every(TimeSpan.FromSeconds(5), RefreshAsync);
+
+        // Module cards come and go as modules are installed or removed
+        Nav.Changed += OnModulesChanged;
+        WhenDisposed(() => Nav.Changed -= OnModulesChanged);
+    }
+
+    private void OnModulesChanged() => Refresh();
+
+    private Task RefreshAsync()
+    {
+        _services = Infra.GetStatuses();
+        return Task.CompletedTask;
+    }
+}
