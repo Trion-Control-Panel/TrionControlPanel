@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- Public contract for Trion plugins, built and versioned independently
+         of Trion.Core so third-party/repo-separate plugins depend on this
+         package only: never on Trion.Core, Trion.UI or Trion.Web directly. -->
+    <IsPackable>true</IsPackable>
+    <PackageId>Trion.Plugins.Sdk</PackageId>
+    <Version>2.13.0</Version>
+    <Authors>Trion</Authors>
+    <Description>Public contract (ITrionPlugin and host-service interfaces) for building Trion Control Panel plugins.</Description>
+    <!-- A Razor library since 2.6: it also carries the shared UI pieces (Components/) every
+         module uses, styled only by the host's CSS (Trion.Web/wwwroot/css/trion), so modules carry no copies or CSS. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ITrionPlugin.MapEndpoints needs IEndpointRouteBuilder; no other ASP.NET
+         Core dependency is used. FrameworkReference is a zero-cost reference to
+         the shared runtime already present wherever this loads: it does not
+         pull any package weight into consuming plugin repos. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- RailPages (2.6) draws MudBlazor icons and its phone picker; the same version as
+         Trion.Web and every module, so the host's copy is the one that loads. -->
+    <PackageReference Include="MudBlazor" Version="9.11.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The SDK's own texts in Trion's other languages (state words, dates, the shared components' lines),
+         read by Localization/SdkText.cs the way a module's are. -->
+    <EmbeddedResource Include="Localization\*.json" />
+  </ItemGroup>
+
+</Project>

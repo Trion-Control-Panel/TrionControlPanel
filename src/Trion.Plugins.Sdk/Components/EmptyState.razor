@@ -1,0 +1,23 @@
+@* What a page or card shows while it has nothing to list: an icon, a line of text and
+   optional content under it (a link or a button to get started). Styled by the host
+   (tg-empty in css/trion/components.css). SDK 2.6. *@
+
+<div class="tg-empty @(Compact ? "is-compact" : null)">
+    @if (Icon is not null)
+    {
+        <span class="tg-empty-icon"><TrionIcon Icon="@Icon" /></span>
+    }
+    <p class="tg-empty-text">@Text</p>
+    @if (ChildContent is not null)
+    {
+        <div class="tg-empty-actions">@ChildContent</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public string? Icon { get; set; }
+    /// <summary>One line, left-aligned, for inside a card or a bar.</summary>
+    [Parameter] public bool Compact { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

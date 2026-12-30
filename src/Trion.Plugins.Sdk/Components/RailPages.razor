@@ -1,0 +1,103 @@
+@* A page with sub-pages (Settings, Modules, a module's page such as the Firewall's): a rail of
+   icons with their names, under a
+   caption per named section (a list on phones), and
+   the open sub-page drawn with the rail as one glass outline. trion-shell.js (trionMorph)
+   grows it out of the icon when the page loads and moves the join to another icon; it only
+   animates the shape and the reveal, the content is ChildContent. Each icon is a link
+   (Href), so sub-pages can be linked and survive a reload. Styled by the host (tg-pages in
+   css/trion/page.css); moved into the SDK in 2.6 so modules get the same look. *@
+@using Microsoft.JSInterop
+@using MudBlazor
+@inject IJSRuntime        JS
+@inject NavigationManager Nav
+
+<div class="tg-pages" @ref="_root">
+    <div class="tg-morph-surface" aria-hidden="true"><div class="tg-morph-fill"></div></div>
+
+    <nav class="tg-pages-rail" aria-label="@Label">
+        @foreach (var (section, index) in Items.GroupBy(i => i.Section).Select((g, i) => (g, i)))
+        {
+            @if (section.Key.Length > 0)
+            {
+                <div class="tg-pages-section">@(section.Key)</div>
+            }
+            else if (index > 0)
+            {
+                <div class="tg-pages-sep" aria-hidden="true"></div>
+            }
+            @foreach (var item in section)
+            {
+                var active = item.Key == CurrentKey;
+                <a class="tg-pages-item @(active ? "is-active" : "")" href="@Href(item.Key)"
+                   data-key="@item.Key" title="@Name(item)" aria-current="@(active ? "page" : null)">
+                    <MudIcon Icon="@TrionIcons.Resolve(item.Icon)" />
+                    <span class="tg-pages-label">@item.Label</span>
+                    @if (item.Badge > 0)
+                    {
+                        <span class="tg-pages-dot" aria-hidden="true"></span>
+                    }
+                </a>
+            }
+        }
+    </nav>
+
+    <div class="tg-pages-picker">
+        <MudSelect T="string" Value="CurrentKey" ValueChanged="Go" Label="@Label" Variant="Variant.Outlined" Dense="true">
+            @foreach (var item in Items)
+            {
+                <MudSelectItem Value="item.Key">@Name(item)</MudSelectItem>
+            }
+        </MudSelect>
+    </div>
+
+    <section class="tg-pages-page" aria-labelledby="tg-pages-title">
+        <div class="tg-pages-inner">
+            @if (Current is { } current)
+            {
+                <header class="tg-pages-head">
+                    <h2 id="tg-pages-title" class="tg-pages-title">
+                        @if (current.Crumb is not null)
+                        {
+                            <span class="tg-pages-crumb">@current.Crumb</span>
+                        }
+                        @current.Label
+                    </h2>
+                </header>
+                @ChildContent
+            }
+        </div>
+    </section>
+</div>
+
+@code {
+    /// <summary>One sub-page: its icon, the section it is listed in (a line separates
+    /// sections), an optional heading shown above its title, and an update badge.</summary>
+    public sealed record Page(string Key, string Label, string Icon, string Section = "", string? Crumb = null, int Badge = 0);
+
+    /// <summary>Names the rail and the phone picker ("Settings pages").</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public IReadOnlyList<Page> Items { get; set; } = [];
+    [Parameter, EditorRequired] public string? CurrentKey { get; set; }
+    /// <summary>The address of a sub-page, e.g. key => $"settings?tab={key}".</summary>
+    [Parameter, EditorRequired] public Func<string, string> Href { get; set; } = k => k;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference _root;
+    private string?          _shownKey;   // the sub-page trionMorph was last told about
+
+    private Page? Current => Items.FirstOrDefault(i => i.Key == CurrentKey);
+
+    private static string Name(Page p) => p.Crumb is null ? p.Label : $"{p.Crumb} › {p.Label}";
+
+    private void Go(string key) => Nav.NavigateTo(Href(key));
+
+    // Tells trionMorph after every change of sub-page, once its content is in the DOM
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var key = CurrentKey ?? "";
+        if (!firstRender && key == _shownKey) return;
+        _shownKey = key;
+        try { await JS.InvokeVoidAsync("trionMorph.rendered", _root, key); }
+        catch (JSDisconnectedException) { }
+    }
+}

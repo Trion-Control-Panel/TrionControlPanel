@@ -1,0 +1,10 @@
+@* An icon string (MudBlazor's Icons.Material..., or one of TrionIcons) drawn exactly as MudIcon draws it.
+   A Material icon Trion has a drawing of its own for is replaced by that one (TrionIcons.Resolve). *@
+<svg class="mud-icon-root mud-svg-icon mud-icon-size-medium @Class" focusable="false" viewBox="0 0 24 24"
+     aria-hidden="true" style="@Style">@((MarkupString)TrionIcons.Resolve(Icon))</svg>
+
+@code {
+    [Parameter, EditorRequired] public string Icon { get; set; } = "";
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? Style { get; set; }
+}

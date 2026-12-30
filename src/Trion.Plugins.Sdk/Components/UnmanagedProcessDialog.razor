@@ -1,0 +1,51 @@
+@* Asks what to do with a copy of a service's program that runs without Trion (InfraStart.StartAsync opens it):
+   adopt it, or stop it and start Trion's. Returns "adopt" or "replace". SDK 2.13. *@
+@using MudBlazor
+@using Trion.Plugins.Sdk.Infrastructure
+@inherits TrionComponentBase
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3" Class="pt-1">
+            <MudText Typo="Typo.body1">
+                @(Process.IsTrionsOwn
+                    ? T("Trion's {0} is already running, but Trion lost track of it (an update or a restart of Trion leaves it running).", Service)
+                    : T("Another {0} is already running on this machine. Trion's cannot start next to it.", Service))
+            </MudText>
+            <MudSimpleTable Dense="true" Bordered="false">
+                <tbody>
+                    <tr><td>@T("Program")</td><td>@Process.Name</td></tr>
+                    <tr><td>@T("Process id")</td><td>@Process.ProcessId</td></tr>
+                    @if (Process.Path is { } path)
+                    {
+                        <tr><td>@T("Path")</td><td>@path</td></tr>
+                    }
+                    @if (Process.StartedAt is { } at)
+                    {
+                        <tr><td>@T("Started")</td><td>@Trion.Plugins.Sdk.Monitoring.MetricsFormatter.FormatAgo(at)</td></tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                @(Process.IsTrionsOwn
+                    ? T("Adopt it to keep it running: nothing is interrupted. Stop it and start again restarts it, and the game servers lose the database for a few seconds.")
+                    : T("Adopt it to let Trion show it and stop it. Stop it and start Trion's ends that program (its data stays) and starts Trion's own."))
+            </MudText>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Text" OnClick="() => Dialog.Cancel()">@T("Cancel")</MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Warning" OnClick="@(() => Dialog.Close(DialogResult.Ok("replace")))">@T("Stop it and start Trion's")</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => Dialog.Close(DialogResult.Ok("adopt")))">@T("Adopt it")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+
+    /// <summary>The process found.</summary>
+    [Parameter, EditorRequired] public UnmanagedProcess Process { get; set; } = default!;
+
+    /// <summary>The service's name in the text ("MySQL").</summary>
+    [Parameter] public string Service { get; set; } = "MySQL";
+}

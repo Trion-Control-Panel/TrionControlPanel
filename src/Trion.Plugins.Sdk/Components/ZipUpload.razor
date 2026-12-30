@@ -1,0 +1,90 @@
+@* A button that uploads a .zip from the browser to the host, with its progress: for large files (a WoW client
+   of 15 GB and more) it goes in pieces to the host's /api/uploads, not over the Blazor circuit. When it has
+   arrived, OnUploaded gets its upload id, which the module hands to the host service the file is for (e.g.
+   IRepackBuilder.ImportClientAsync); the host keeps it until then (two days at most). SDK 2.6. *@
+@using MudBlazor
+@using Microsoft.JSInterop
+@using Trion.Plugins.Sdk.Localization
+@using Trion.Plugins.Sdk.Monitoring
+@implements IDisposable
+@inject IJSRuntime JS
+
+<input type="file" accept=".zip" hidden id="@_id" @ref="_input" disabled="@(Disabled || _size is not null)" />
+@if (_size is { } size)
+{
+    <MudStack Spacing="1">
+        <MudText Typo="Typo.body2">@SdkText.T("Uploading {0}: {1} of {2}", _name, MetricsFormatter.FormatBytes(_sent), MetricsFormatter.FormatBytes(size))</MudText>
+        <MudProgressLinear Color="Color.Primary" Rounded="true" Value="@(size == 0 ? 0 : _sent * 100.0 / size)" />
+        <HelpText>@SdkText.T("Keep this page open until it is done.")</HelpText>
+    </MudStack>
+}
+else
+{
+    @* A label for the input: the browser opens its file picker on the user's own click *@
+    <MudButton HtmlTag="label" for="@_id" Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+               StartIcon="@Icons.Material.Filled.Upload" Disabled="Disabled">@ShownLabel</MudButton>
+}
+
+@code {
+    private const string DefaultLabel = "Upload a zip";
+
+    /// <summary>The button's text; a module passes its own already in Trion's language (<c>T("...")</c>).</summary>
+    [Parameter] public string Label { get; set; } = DefaultLabel;
+    [Parameter] public bool   Disabled { get; set; }
+
+    /// <summary>The upload arrived: its id and file name.</summary>
+    [Parameter] public EventCallback<UploadedFile> OnUploaded { get; set; }
+
+    /// <summary>The upload failed: why.</summary>
+    [Parameter] public EventCallback<string> OnFailed { get; set; }
+
+    private readonly string _id = $"zip-upload-{Guid.NewGuid():N}";
+    private ElementReference _input;
+    private DotNetObjectReference<ZipUpload>? _self;
+    private string  _name = "";
+    private long?   _size;
+    private long    _sent;
+
+    // The SDK's own default is translated here; a module's label is shown as given
+    private string ShownLabel => Label == DefaultLabel ? SdkText.T(DefaultLabel) : Label;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _self = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("trionUpload.attach", _input, _self);
+    }
+
+    [JSInvokable]
+    public Task Started(string name, long size)
+    {
+        (_name, _size, _sent) = (name, size, 0);
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task Progress(long sent)
+    {
+        _sent = sent;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task Done(string id)
+    {
+        var name = _name;
+        _size = null;
+        await InvokeAsync(StateHasChanged);
+        await OnUploaded.InvokeAsync(new UploadedFile(id, name));
+    }
+
+    [JSInvokable]
+    public async Task Failed(string message)
+    {
+        _size = null;
+        await InvokeAsync(StateHasChanged);
+        await OnFailed.InvokeAsync(message);
+    }
+
+    public void Dispose() => _self?.Dispose();
+}

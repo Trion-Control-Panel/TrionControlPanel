@@ -1,0 +1,40 @@
+@using Trion.Plugins.Sdk.Localization
+@* A small status pill: a dot and a word in the theme's status colour (Running, Stopped,
+   Warning...). Pass State and Text, or an Info from the SDK's Describe() extensions.
+   Styled by the host (tg-badge in css/trion/components.css). SDK 2.6. *@
+
+<span class="tg-badge is-@CurrentState.ToString().ToLowerInvariant()" title="@Title">
+    <span class="tg-badge-dot" aria-hidden="true"></span>
+    @if (ChildContent is not null)
+    {
+        @ChildContent
+    }
+    else
+    {
+        @CurrentText
+    }
+</span>
+
+@code {
+    [Parameter] public StatusState State { get; set; } = StatusState.Neutral;
+    [Parameter] public string?     Text  { get; set; }
+    /// <summary>State and text in one, e.g. <c>Info="@service.Describe()"</c>; wins over State/Text.</summary>
+    [Parameter] public StatusInfo? Info  { get; set; }
+    /// <summary>A tooltip, e.g. the error of a crashed server.</summary>
+    [Parameter] public string?     Title { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private StatusState CurrentState => Info?.State ?? State;
+    // With no words given, the state's own name in Trion's language
+    private string      CurrentText  => Info?.Text ?? Text ?? StateName(State);
+
+    /// <summary>A state's name for people ("Up", "Busy"...), in Trion's language.</summary>
+    internal static string StateName(StatusState state) => state switch
+    {
+        StatusState.Up      => SdkText.T("Up"),
+        StatusState.Down    => SdkText.T("Down"),
+        StatusState.Busy    => SdkText.T("Busy"),
+        StatusState.Info    => SdkText.T("Info"),
+        _                   => SdkText.T("Neutral"),
+    };
+}

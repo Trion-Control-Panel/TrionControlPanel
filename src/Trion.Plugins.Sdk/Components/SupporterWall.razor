@@ -1,0 +1,121 @@
+@using Trion.Plugins.Sdk.Localization
+@using Trion.Plugins.Sdk.Phoenix
+@* The supporter wall: a card per rank, highest first, and inside it a tile of its own shape per rank, as
+   the Phoenix website tells its ranks apart. Legend: a tall tile in the theme's turning ring. Champion: a row with
+   an accent edge and a crown. Guardian: a small tile with a shield. Support: a chip with the name. All of it in
+   Trion's theme (SettingsCard, the accent, the theme's surfaces; .tg-sup-* in css/trion/components.css), so a
+   module only passes the list. *@
+<CardStack>
+    @foreach (var (tier, title, sub, icon) in Tiers)
+    {
+        var people = Supporters.Where(s => string.Equals(s.Tier, tier, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (people.Count == 0) continue;
+
+        <SettingsCard Title="@SdkText.T(title)" Icon="@icon" Helper="@SdkText.T(sub)">
+            <Actions><span class="tg-sup-count">@people.Count</span></Actions>
+            <ChildContent>
+                @if (tier == "support")
+                {
+                    <ul class="tg-sup-chips">
+                        @foreach (var s in people)
+                        {
+                            <li class="tg-sup-chip">@Avatar(s)<span>@s.Username</span></li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <div class="tg-sup-grid">
+                        @foreach (var s in people)
+                        {
+                            <article class="tg-sup-card tg-sup-@tier">
+                                @if (tier == "legend")
+                                {
+                                    <div class="tg-sup-legend-avatar">@Avatar(s)</div>
+                                    <h3 class="tg-sup-name">@s.Username</h3>
+                                    @Discord(s)
+                                    @if (Since(s) is { } since) { <div class="tg-sup-since">@SdkText.T("Supporter since {0}", since)</div> }
+                                    <span class="tg-sup-badge"><TrionIcon Icon="@icon" /> @SdkText.T("Legend")</span>
+                                }
+                                else if (tier == "champion")
+                                {
+                                    @Avatar(s)
+                                    <div class="tg-sup-info">
+                                        <h3 class="tg-sup-name">@s.Username</h3>
+                                        @Discord(s)
+                                        @if (Since(s) is { } since) { <div class="tg-sup-since">@SdkText.T("Supporter since {0}", since)</div> }
+                                    </div>
+                                    <span class="tg-sup-mark"><TrionIcon Icon="@icon" /></span>
+                                }
+                                else
+                                {
+                                    <span class="tg-sup-mark"><TrionIcon Icon="@icon" /></span>
+                                    @Avatar(s)
+                                    <h3 class="tg-sup-name">@s.Username</h3>
+                                    @if (Since(s) is { } since) { <div class="tg-sup-since">@since</div> }
+                                }
+                            </article>
+                        }
+                    </div>
+                }
+            </ChildContent>
+        </SettingsCard>
+    }
+</CardStack>
+
+@code {
+    /// <summary>Everyone on the wall; those with a rank the wall does not know are left out.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<SupporterEntry> Supporters { get; set; } = [];
+
+    // Rank, heading, line under it, icon: highest first (the site's wall). Heading and line are written in English
+    // and shown in Trion's language
+    private static readonly (string Tier, string Title, string Sub, string Icon)[] Tiers =
+    [
+        ("legend",   "Phoenix's Legend",   "The pillars of this community", TrionIcons.TierLegend),
+        ("champion", "Phoenix's Champion", "Champions of the cause",        TrionIcons.TierChampion),
+        ("guardian", "Phoenix's Guardian", "Guardians of the flame",        TrionIcons.TierGuardian),
+        ("support",  "Phoenix's Support",  "Every bit of support counts",   TrionIcons.TierSupport),
+    ];
+
+    /// <summary>How many of <paramref name="supporters"/> the wall shows.</summary>
+    public static int Shown(IEnumerable<SupporterEntry> supporters) =>
+        supporters.Count(s => Tiers.Any(t => string.Equals(t.Tier, s.Tier, StringComparison.OrdinalIgnoreCase)));
+
+    // "2026-03-14" -> "Mar 2026", the month in Trion's language
+    private static string? Since(SupporterEntry s) =>
+        DateOnly.TryParse(s.SupporterSince, System.Globalization.CultureInfo.InvariantCulture, out var date)
+            ? date.ToString("MMM yyyy", SdkText.Culture)
+            : null;
+
+    // Their Discord picture (https only), else their initial
+    private static RenderFragment Avatar(SupporterEntry s) => builder =>
+    {
+        if (s.Avatar is { } url && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            builder.OpenElement(0, "img");
+            builder.AddAttribute(1, "class", "tg-sup-avatar");
+            builder.AddAttribute(2, "src", url);
+            builder.AddAttribute(3, "alt", "");
+            builder.AddAttribute(4, "loading", "lazy");
+            builder.AddAttribute(5, "referrerpolicy", "no-referrer");
+            builder.CloseElement();
+        }
+        else
+        {
+            builder.OpenElement(6, "span");
+            builder.AddAttribute(7, "class", "tg-sup-avatar");
+            builder.AddAttribute(8, "aria-hidden", "true");
+            builder.AddContent(9, s.Username.Length > 0 ? s.Username[..1].ToUpperInvariant() : "?");
+            builder.CloseElement();
+        }
+    };
+
+    private static RenderFragment Discord(SupporterEntry s) => builder =>
+    {
+        if (string.IsNullOrWhiteSpace(s.Discord)) return;
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "class", "tg-sup-discord");
+        builder.AddContent(2, "Discord: " + s.Discord);
+        builder.CloseElement();
+    };
+}

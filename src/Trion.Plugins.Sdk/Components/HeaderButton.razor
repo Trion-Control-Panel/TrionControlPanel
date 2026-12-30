@@ -1,0 +1,16 @@
+@* A round icon button for the top panel (a module's header action), drawn like Trion's own
+   header buttons; Beat gives it the support heart's beat now and then. For a count, wrap it in
+   a MudBadge. Inside a MudMenu's ActivatorContent pass OnClick="e => context.ToggleAsync(e)". SDK 2.6. *@
+<button type="button" class="tg-icon-btn @(Beat ? "tg-heart" : "")" title="@Label" aria-label="@Label"
+        aria-haspopup="@HasPopup" @onclick="OnClick">
+    <TrionIcon Icon="@Icon" />
+</button>
+
+@code {
+    [Parameter, EditorRequired] public string Icon { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public bool Beat { get; set; }
+    /// <summary>"menu" or "dialog" when it opens one.</summary>
+    [Parameter] public string? HasPopup { get; set; }
+    [Parameter] public EventCallback<MouseEventArgs> OnClick { get; set; }
+}

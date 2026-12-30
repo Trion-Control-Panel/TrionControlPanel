@@ -1,0 +1,28 @@
+@* One status tile: icon, name, a detail line and a dot in the theme's status colour, with
+   optional content underneath (e.g. buttons). Styled by the host (tg-status in css/trion/components.css). *@
+
+<div class="trion-card tg-status is-@State.ToString().ToLowerInvariant()">
+    <div class="trion-card-accent"></div>
+    <div class="trion-card-body">
+        <div class="tg-status-head">
+            <div class="trion-icon-badge"><TrionIcon Icon="@Icon" /></div>
+            <div class="tg-status-text">
+                <div class="tg-status-title">@Title</div>
+                <div class="tg-status-detail" title="@Detail">@Detail</div>
+            </div>
+            <span class="tg-status-dot" role="img" aria-label="@StatusBadge.StateName(State)"></span>
+        </div>
+        @if (ChildContent is not null)
+        {
+            <div class="tg-status-body">@ChildContent</div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Icon  { get; set; } = "";
+    [Parameter] public string       Detail { get; set; } = "";
+    [Parameter] public StatusState  State  { get; set; } = StatusState.Neutral;
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

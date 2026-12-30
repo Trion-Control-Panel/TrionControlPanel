@@ -1,0 +1,29 @@
+@* Page title block: eyebrow, large title ending in the accent dot, a short helper line,
+   optional actions on the right, and a rune line underneath (as on the login tablet).
+   Styled by the host (tg-page-header in css/trion/page.css). *@
+
+<header class="tg-page-header">
+    <div>
+        @if (!string.IsNullOrEmpty(Eyebrow))
+        {
+            <span class="tg-eyebrow">@Eyebrow</span>
+        }
+        <h1 class="tg-title">@Title<span class="tg-title-dot" aria-hidden="true">.</span></h1>
+        @if (!string.IsNullOrEmpty(Helper))
+        {
+            <p class="tg-helper">@Helper</p>
+        }
+    </div>
+    @if (Actions is not null)
+    {
+        <div class="tg-page-actions">@Actions</div>
+    }
+    <div class="tg-page-rule" aria-hidden="true"><i></i><span></span></div>
+</header>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Eyebrow { get; set; }
+    [Parameter] public string? Helper  { get; set; }
+    [Parameter] public RenderFragment? Actions { get; set; }
+}

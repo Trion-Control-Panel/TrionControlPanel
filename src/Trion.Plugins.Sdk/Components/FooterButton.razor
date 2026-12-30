@@ -1,0 +1,41 @@
+@* A button for the bottom bar (a module's footer panel), drawn like the side panel's items
+   (the panels' corners, the turning glow ring), every one the same size, with a dot in the
+   theme's status colour; the ring stays lit green while it runs, red after a crash, and the
+   dot pulses amber while busy. The bar centres them. With Menu it opens a MudMenu (put it in
+   the menu's ActivatorContent, OnClick="e => context.ToggleAsync(e)"): an arrow follows the label.
+   Styled by the host (tg-footer-btn in css/trion/components.css). SDK 2.6. *@
+@using MudBlazor
+
+<button type="button" class="tg-footer-btn is-@State.ToString().ToLowerInvariant() @(Wide ? "is-wide" : "")" title="@Title"
+        aria-label="@(Title ?? Label)" aria-pressed="@(Pressed is { } p ? (p ? "true" : "false") : null)"
+        aria-haspopup="@(Menu ? "menu" : null)"
+        disabled="@Disabled" @onclick="OnClick">
+    <span class="tg-footer-btn-dot" aria-hidden="true"></span>
+    @if (!string.IsNullOrEmpty(Icon))
+    {
+        <MudIcon Icon="@TrionIcons.Resolve(Icon)" />
+    }
+    <span class="tg-footer-btn-label">@Label</span>
+    @if (Menu)
+    {
+        <MudIcon Icon="@Icons.Material.Filled.ArrowDropDown" Class="tg-footer-btn-arrow" />
+    }
+</button>
+
+@code {
+    /// <summary>The icon before the label; none when empty.</summary>
+    [Parameter] public string Icon  { get; set; } = "";
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    /// <summary>The colour of its dot and rim: Up (running), Busy, Down (crashed), Neutral (stopped).</summary>
+    [Parameter] public StatusState State { get; set; } = StatusState.Neutral;
+    /// <summary>The tooltip, also read out instead of the label.</summary>
+    [Parameter] public string? Title { get; set; }
+    /// <summary>For an on/off toggle: whether it is on (aria-pressed).</summary>
+    [Parameter] public bool? Pressed { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    /// <summary>It opens a menu: an arrow after the label, aria-haspopup.</summary>
+    [Parameter] public bool Menu { get; set; }
+    /// <summary>As wide as its label needs (up to a limit) instead of the bar's one size, e.g. for a name.</summary>
+    [Parameter] public bool Wide { get; set; }
+    [Parameter] public EventCallback<MouseEventArgs> OnClick { get; set; }
+}

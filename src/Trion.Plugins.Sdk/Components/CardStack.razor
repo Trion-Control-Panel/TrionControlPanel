@@ -1,0 +1,7 @@
+@* A column of cards (SettingsCard, TrionCard) with the theme's gap between them, e.g. every
+   section of a page or a Settings tab. SDK 2.6. *@
+<div class="tg-set-stack">@ChildContent</div>
+
+@code {
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}
