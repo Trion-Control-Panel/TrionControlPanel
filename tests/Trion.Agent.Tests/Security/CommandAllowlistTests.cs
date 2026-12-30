@@ -14,10 +14,20 @@ public sealed class CommandAllowlistTests
     [InlineData("/opt/trinitycore/authserver",      new string[0])]
     [InlineData("/opt/mangos/mangosd",              new string[0])]
     [InlineData("/opt/mangos/realmd",               new string[0])]
-    [InlineData(@"C:\TC\worldserver.exe",           new string[0])]
-    [InlineData(@"C:\TC\authserver.exe",            new string[0])]
+    [InlineData("/opt/ascemu/world",                new string[0])]
+    [InlineData("/opt/ascemu/logon",                new string[0])]
     public void KnownEmulatorExecutable_IsPermitted(string path, string[] args)
         => Assert.True(_sut.IsPermitted(path, args));
+
+    // Windows paths are only paths on Windows: elsewhere "C:\TC\worldserver.exe" is a relative file name
+    [Theory]
+    [InlineData(@"C:\TC\worldserver.exe")]
+    [InlineData(@"C:\TC\authserver.exe")]
+    public void KnownEmulatorExecutable_OnWindows_IsPermitted(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.True(_sut.IsPermitted(path, []));
+    }
 
     [Fact]
     public void UnknownExecutable_IsRejected()
@@ -43,10 +53,11 @@ public sealed class CommandAllowlistTests
 
     public static TheoryData<string[]> ValidSystemctlArgs => new()
     {
-        { new[] { "start",   "worldserver" } },
-        { new[] { "stop",    "worldserver" } },
-        { new[] { "restart", "trion-web"   } },
-        { new[] { "status",  "mysql"       } },
+        { new[] { "start",   "nginx"                       } },
+        { new[] { "stop",    "trion-server-world-abc123"   } },
+        { new[] { "restart", "php8.3-fpm"                  } },
+        { new[] { "status",  "mysql"                       } },
+        { new[] { "restart", "mariadb.service"             } },
     };
 
     [Theory]
@@ -59,6 +70,13 @@ public sealed class CommandAllowlistTests
         { new[] { "enable",  "worldserver"      } },  // not in allowlist
         { new[] { "start",   "../../etc/passwd" } },  // path traversal in service name
         { new[] { "start",   "name with spaces" } },  // fails service name regex
+        { new[] { "start",   "--no-block", "nginx" } },  // no flags
+        { new[] { "start",   "nginx", "extra"      } },  // nothing after the name
+        { new[] { "stop",    "ssh"                 } },  // not a service Trion manages
+        { new[] { "restart", "trion-agent"         } },  // never itself
+        { new[] { "restart", "trion-web"           } },
+        { new[] { "start",   "nginx\n"             } },  // a trailing line break is not part of a name
+        { new[] { "start"                          } },
     };
 
     [Theory]
@@ -72,11 +90,18 @@ public sealed class CommandAllowlistTests
     [InlineData("/opt/trinitycore/tools/ad",                new string[0])]
     [InlineData("/opt/trinitycore/tools/vmap4extractor",    new string[0])]
     [InlineData("/opt/trinitycore/tools/mmaps_generator",   new string[0])]
-    [InlineData(@"C:\TC\tools\ad.exe",                      new string[0])]
-    [InlineData(@"C:\TC\tools\vmap4extractor.exe",          new string[0])]
-    [InlineData(@"C:\TC\tools\mmaps_generator.exe",         new string[0])]
     public void ExtractionTools_ArePermitted(string path, string[] args)
         => Assert.True(_sut.IsPermitted(path, args));
+
+    [Theory]
+    [InlineData(@"C:\TC\tools\ad.exe")]
+    [InlineData(@"C:\TC\tools\vmap4extractor.exe")]
+    [InlineData(@"C:\TC\tools\mmaps_generator.exe")]
+    public void ExtractionTools_OnWindows_ArePermitted(string path)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.True(_sut.IsPermitted(path, []));
+    }
 
     // -- git clone / fetch (URL allowlist) ------------------------------------
 
@@ -91,8 +116,12 @@ public sealed class CommandAllowlistTests
 
     [Theory]
     [MemberData(nameof(ValidGitArgs))]
-    public void GitWithAllowedUrl_IsPermitted(string[] args)
-        => Assert.True(_sut.IsPermitted("/usr/bin/git", args));
+    public void Git_IsNoLongerPermitted(string[] args)   // builds go through the typed repack_build command
+        => Assert.False(_sut.IsPermitted("/usr/bin/git", args));
+
+    [Fact]
+    public void GitFetch_WithUploadPack_IsRejected()
+        => Assert.False(_sut.IsPermitted("/usr/bin/git", ["fetch", "--upload-pack=/var/lib/trion/x.sh", "/var/lib/trion/any"]));
 
     public static TheoryData<string[]> InvalidGitArgs => new()
     {
@@ -118,8 +147,8 @@ public sealed class CommandAllowlistTests
     [InlineData("/usr/bin/apt-get", new[] { "install", "nginx" })]
     [InlineData("/usr/bin/dnf",     new[] { "install", "-y", "mysql-server" })]
     [InlineData("/usr/bin/dnf",     new[] { "install", "nginx" })]
-    public void PackageManager_ValidInstall_IsPermitted(string path, string[] args)
-        => Assert.True(_sut.IsPermitted(path, args));
+    public void PackageManager_IsNoLongerPermitted(string path, string[] args)   // packages go through the typed package command
+        => Assert.False(_sut.IsPermitted(path, args));
 
     [Theory]
     [InlineData("/usr/bin/apt-get", new[] { "remove",  "mysql-server" })]  // remove not allowed
@@ -140,8 +169,8 @@ public sealed class CommandAllowlistTests
 
     [Theory]
     [MemberData(nameof(ValidMsiExecArgs))]
-    public void MsiExec_ValidInstall_IsPermitted(string[] args)
-        => Assert.True(_sut.IsPermitted(@"C:\Windows\System32\msiexec.exe", args));
+    public void MsiExec_IsNoLongerPermitted(string[] args)
+        => Assert.False(_sut.IsPermitted(@"C:\Windows\System32\msiexec.exe", args));
 
     public static TheoryData<string[]> InvalidMsiExecArgs => new()
     {
@@ -161,4 +190,58 @@ public sealed class CommandAllowlistTests
     [Fact]
     public void PathTraversal_IsRejected()
         => Assert.False(_sut.IsPermitted("/opt/trion/../../etc/worldserver", []));
+
+    [Fact]
+    public void WindowsPathTraversal_IsRejected()
+        => Assert.False(_sut.IsPermitted(@"C:\TC\..\..\Windows\worldserver.exe", []));
+
+    // -- Backslashes: allowed in paths only (Windows) --------------------------
+
+    [Theory]
+    [InlineData(@"\\evil-host\share\worldserver.exe")]
+    [InlineData(@"\\?\C:\TC\worldserver.exe")]
+    public void UncOrDevicePath_IsRejected(string path)
+        => Assert.False(_sut.IsPermitted(path, []));
+
+    // "//host/share" is a network share only on Windows; on Linux it is the local path /host/share
+    [Fact]
+    public void ForwardSlashUncPath_OnWindows_IsRejected()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.False(_sut.IsPermitted("//evil-host/share/worldserver.exe", []));
+    }
+
+    [Fact]
+    public void BackslashInPlainArgument_IsRejected()
+        => Assert.False(_sut.IsPermitted(@"C:\TC\worldserver.exe", [@"-c C:\evil.conf"]));
+
+    [Fact]
+    public void WindowsExecutable_UnderAllowedRoot_IsPermitted()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var sut = new CommandAllowlist([@"C:\TrionServers"]);
+        Assert.True(sut.IsPermitted(@"C:\TrionServers\ac\bin\worldserver.exe", []));
+    }
+
+    [Fact]
+    public void WindowsExecutable_OutsideAllowedRoot_IsRejected()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var sut = new CommandAllowlist([@"C:\TrionServers"]);
+        Assert.False(sut.IsPermitted(@"C:\TrionServersEvil\worldserver.exe", []));
+        Assert.False(sut.IsPermitted(@"D:\worldserver.exe", []));
+    }
+
+    [Fact]
+    public void GitClone_WithWindowsTarget_IsRejected()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        Assert.False(_sut.IsPermitted(@"C:\Program Files\Git\bin\git.exe",
+            ["clone", "https://github.com/azerothcore/azerothcore-wotlk.git", @"C:\TrionServers\ac"]));
+    }
+
+    [Fact]
+    public void GitClone_WithTrailingOptions_IsRejected()
+        => Assert.False(_sut.IsPermitted("/usr/bin/git",
+            ["clone", "https://github.com/TrinityCore/TrinityCore.git", "/opt/tc", "--config=core.hooksPath=/tmp"]));
 }

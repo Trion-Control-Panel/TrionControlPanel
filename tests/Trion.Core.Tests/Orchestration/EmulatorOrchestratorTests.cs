@@ -55,6 +55,32 @@ public sealed class EmulatorOrchestratorTests
         Assert.Equal(1, client.LaunchCallCount);
     }
 
+    [Fact]
+    public async Task A_server_that_already_runs_is_taken_back_instead_of_started_twice()
+    {
+        var client  = new FakeAgentClient { LaunchSucceeds = true };
+        var started = DateTimeOffset.UtcNow.AddHours(-2);
+        var sut     = new EmulatorOrchestrator(client, TestLogger.Instance) { FindRunning = _ => (4242, started) };
+
+        Assert.True(await sut.AdoptRunningAsync(MakeProfile()));
+        await sut.StartAsync(MakeProfile());
+
+        var status = await sut.GetStatusAsync("test");
+        Assert.Equal(ProcessState.Running, status.State);
+        Assert.Equal(4242, status.Pid);
+        Assert.Equal(started, status.StartedAt);
+        Assert.Equal(0, client.LaunchCallCount);
+    }
+
+    [Fact]
+    public async Task A_server_that_does_not_run_is_not_taken_back()
+    {
+        var sut = new EmulatorOrchestrator(new FakeAgentClient(), TestLogger.Instance) { FindRunning = _ => null };
+
+        Assert.False(await sut.AdoptRunningAsync(MakeProfile()));
+        Assert.Equal(ProcessState.Stopped, (await sut.GetStatusAsync("test")).State);
+    }
+
     // -- Stop -------------------------------------------------------------------
 
     [Fact]

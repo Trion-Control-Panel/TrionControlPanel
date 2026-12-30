@@ -73,7 +73,8 @@ public sealed class ProcessMonitorTests
         // Wait until at least one write lands in the channel
         for (int i = 0; i < 60; i++)
         {
-            if (accessor.LastProcess is not null) break;
+            // The first poll only takes each process's starting values and writes an empty array: wait for the next
+            if (accessor.LastProcess is { Length: > 0 }) break;
             await Task.Delay(50);
         }
 

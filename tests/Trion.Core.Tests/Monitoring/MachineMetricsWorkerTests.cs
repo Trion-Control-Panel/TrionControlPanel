@@ -41,7 +41,8 @@ public sealed class MachineMetricsWorkerTests
     [Fact]
     public async Task Worker_RetriesAfterProviderException_DoesNotCrash()
     {
-        var provider = new ThrowingMetricsProvider(throwCount: 3);
+        // The worker waits a fixed 5 s after a failed poll (MachineMetricsWorker.RetryDelay), so one failure is enough
+        var provider = new ThrowingMetricsProvider(throwCount: 1);
         var accessor = new MetricsChannelAccessor();
         var worker   = new MachineMetricsWorker(
             provider, accessor, CreateOpts(new ProcessMonitorOptions
@@ -50,11 +51,11 @@ public sealed class MachineMetricsWorkerTests
             }),
             TestLogger.Instance);
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         _ = worker.StartAsync(cts.Token);
 
-        // After 3 throws the provider returns real data; wait for it
-        for (int i = 0; i < 80; i++)
+        // After the throw (and the 5 s retry delay) the provider returns real data; wait for it
+        for (int i = 0; i < 200; i++)
         {
             if (accessor.LastMachine is not null) break;
             await Task.Delay(50);

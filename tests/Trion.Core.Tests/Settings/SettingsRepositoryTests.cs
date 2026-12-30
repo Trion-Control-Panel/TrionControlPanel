@@ -14,11 +14,14 @@ public sealed class SettingsRepositoryTests : IAsyncLifetime
 
     public SettingsRepositoryTests()
     {
-        _connection = new SqliteConnection("Data Source=:memory:");
+        // SettingsRepository takes the database path and opens a connection of its own for every call. A plain
+        // ":memory:" database would be a new, empty one each time, so a named shared in-memory database is used: it
+        // lives as long as this connection stays open and every connection with the same name sees it.
+        var dbPath = $"settings-test-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        _connection = new SqliteConnection($"Data Source={dbPath};");
         _connection.Open();
 
-        // Use the same connection string that SettingsRepository will use
-        _sut = new SettingsRepository("Data Source=:memory:");
+        _sut = new SettingsRepository(dbPath);
     }
 
     public async Task InitializeAsync()

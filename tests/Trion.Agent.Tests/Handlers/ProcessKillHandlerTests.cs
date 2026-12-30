@@ -40,6 +40,24 @@ public sealed class ProcessKillHandlerTests
         Assert.Contains("mismatch", resp.ErrorMessage ?? "", StringComparison.OrdinalIgnoreCase);
     }
 
+    // -- Kill: a process that is not a game server ------------------------------
+
+    [Fact]
+    public async Task Kill_ProcessThatIsNotAGameServer_IsRefused()
+    {
+        // The test runner itself, with its real start time: it exists and the time matches,
+        // but it is not a program the agent starts, so the agent does not kill it.
+        var self = Process.GetCurrentProcess();
+        var cmd  = new KillProcessCommand(
+            Pid:               self.Id,
+            ExpectedStartTime: new DateTimeOffset(self.StartTime.ToUniversalTime(), TimeSpan.Zero));
+
+        var resp = await _sut.HandleAsync(cmd);
+
+        Assert.False(resp.Success);
+        Assert.Contains("game server", resp.ErrorMessage ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
     // -- IsAlive: invalid PID --------------------------------------------------
 
     [Fact]

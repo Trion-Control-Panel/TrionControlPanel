@@ -47,6 +47,7 @@ public sealed class EmulatorAuthServiceTests : IAsyncLifetime
             _settings,
             _audit,
             new FakeOptionsMonitor<EmulatorAuthOptions>(opts),
+            new PhoenixIdentityService(_settings, new InMemorySecretStore(), TestLogger.Instance),
             TestLogger.Instance);
     }
 
@@ -61,6 +62,17 @@ public sealed class EmulatorAuthServiceTests : IAsyncLifetime
         Assert.True(result.Success);
         Assert.Equal("admin", result.Username);
         Assert.Equal(3, result.GmLevel);
+    }
+
+    [Fact]
+    public async Task TwoFactor_UnknownChallenge_IsRejected_WithoutCallingPhoenix()
+    {
+        var sut    = CreateSut();
+        var result = await sut.CompleteTwoFactorAsync("not-a-challenge-this-service-started", "123456");
+
+        Assert.False(result.Success);
+        Assert.False(result.RequiresTwoFactor);
+        Assert.Contains("expired", result.FailureReason!, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -132,6 +144,33 @@ public sealed class EmulatorAuthServiceTests : IAsyncLifetime
         // Should NOT be locked after the two earlier failures
         var after = await sut.AuthenticateAsync("admin", "bad");
         Assert.DoesNotContain("locked", after.FailureReason ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // -- Per address -----------------------------------------------------------
+
+    [Fact]
+    public async Task An_address_trying_many_names_is_refused_even_with_the_right_password()
+    {
+        var opts = new EmulatorAuthOptions { MaxFailedAttempts = 100, MaxFailedPerAddress = 3 };
+        var sut  = CreateSut(opts);
+
+        foreach (var name in new[] { "root", "test", "guest" })
+            await sut.AuthenticateAsync(name, "x", "203.0.113.7");
+
+        var result = await sut.AuthenticateAsync("admin", "testpass", "203.0.113.7");
+        Assert.False(result.Success);
+        Assert.Contains("Too many", result.FailureReason!);
+
+        // Another address is not affected
+        Assert.True((await sut.AuthenticateAsync("admin", "testpass", "198.51.100.2")).Success);
+    }
+
+    [Fact]
+    public async Task Unknown_names_leave_no_lockout_rows()
+    {
+        var sut = CreateSut();
+        await sut.AuthenticateAsync("made-up-name", "x", "203.0.113.7");
+        Assert.Equal(0, await _settings.GetAsync<int>("failcount:made-up-name"));
     }
 }
 
