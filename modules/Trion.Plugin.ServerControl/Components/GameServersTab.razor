@@ -1,0 +1,208 @@
+@* Settings → Server Control → Game servers: the world and auth servers of every installed repack
+   (Repack Installer installs them), one card per repack, with Start all / Stop all. With more
+   than one repack, which one runs is chosen here: Start all and the bottom bar use that one
+   (repacks share their ports). *@
+@inherits TrionComponentBase
+
+@inject IServerOrchestrator     Orchestrator
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+
+<CardStack>
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_servers.Count == 0)
+{
+    // Repacks are Windows builds (the Repack Installer is Windows only); your own servers run anywhere
+    <EmptyState Icon="@Icons.Material.Filled.Dns"
+                Text="@(HostPlatform.IsWindows
+                    ? T("No game servers yet. Install a repack, or add your own server under Custom servers: their world and auth servers show up here.")
+                    : T("No game servers yet. Add your own server (an AzerothCore, TrinityCore or CMaNGOS built for Linux) under Custom servers: its world and auth servers show up here."))">
+        @if (HostPlatform.IsWindows)
+        {
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.InstallDesktop" Href="repack-installer">@T("Open Repacks")</MudButton>
+        }
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Construction" Href="settings?tab=custom-servers">@T("Custom servers")</MudButton>
+    </EmptyState>
+}
+else
+{
+    var running = _servers.Count(s => s.State == ProcessState.Running);
+    var crashed = _servers.Count(s => s.State == ProcessState.Crashed);
+    <SettingsCard Title="@T("Servers")" Icon="@Icons.Material.Filled.Dns" Helper="@Summary(running, crashed)">
+        <Actions>
+            <StatusBadge State="@(crashed > 0 ? StatusState.Down : running > 0 ? StatusState.Up : StatusState.Neutral)"
+                         Text="@(crashed > 0 ? T("Crashed") : running == 0 ? T("Stopped") : running == _servers.Count ? T("All running") : T("{0} running", running))" />
+            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PlayArrow"
+                       Disabled="Busy" OnClick="StartAllAsync">@T("Start all")</MudButton>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                       Disabled="@(Busy || !_servers.Any(s => s.IsActive))" OnClick="StopAllAsync">@T("Stop all")</MudButton>
+        </Actions>
+        <ChildContent>
+            <HelpText>@(Several
+                ? T("Start all starts the database first, then the world and auth servers of {0}. Stop all stops every server, and the database unless Trion keeps its own settings in it.", NameOf(_active))
+                : T("Start all starts the database first, then the world and auth servers. Stop all stops every server, and the database unless Trion keeps its own settings in it."))</HelpText>
+            @if (Busy)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" Size="Size.Small" Class="mt-3" />
+            }
+        </ChildContent>
+    </SettingsCard>
+
+    @if (Several)
+    {
+        <SettingsCard Title="@T("Repack to run")" Icon="@Icons.Material.Filled.SwapHoriz"
+                      Helper="@T("Repacks use the same ports, so one runs at a time. Start all and the bottom bar use this one.")">
+            <MudRadioGroup T="string" Value="_active" ValueChanged="ChooseAsync" Disabled="Busy">
+                @foreach (var repack in _servers.GroupBy(s => s.Profile.RepackSlug))
+                {
+                    var on = repack.Count(s => s.IsActive);
+                    <MudRadio Value="@repack.Key" Color="Color.Primary">
+                        <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                            <MudText Typo="Typo.body2">@repack.First().Profile.RepackName</MudText>
+                            @if (on > 0)
+                            {
+                                <StatusBadge State="StatusState.Up" Text="@(on == repack.Count() ? T("Running") : T("{0} running", on))" />
+                            }
+                        </MudStack>
+                    </MudRadio>
+                }
+            </MudRadioGroup>
+
+            @foreach (var other in _servers.Where(s => s.IsActive && s.Profile.RepackSlug != _active).GroupBy(s => s.Profile.RepackSlug))
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">
+                    @T("{0} still runs. Stop it before you start {1}: both use the same ports.", other.First().Profile.RepackName, NameOf(_active))
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Warning" Class="ml-2" Disabled="Busy"
+                               OnClick="@(() => StopRepackAsync(other.Key))">@T("Stop it")</MudButton>
+                </MudAlert>
+            }
+        </SettingsCard>
+    }
+
+    @if (Database is { IsProcessRunning: false } db)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true">@T("{0} is stopped: the game servers need it. Start all starts it first.", db.DisplayName)</MudAlert>
+    }
+
+    @foreach (var repack in _servers.GroupBy(s => s.Profile.RepackSlug).OrderBy(g => g.Key != _active))
+    {
+        <SettingsCard Title="@repack.First().Profile.RepackName" Icon="@Icons.Material.Filled.Public"
+                      Helper="@T("Auth lets players log in, world is the game.")">
+            <Actions>
+                @if (Several && repack.Key == _active)
+                {
+                    <StatusBadge State="StatusState.Info" Text="@T("Runs with Start all")" />
+                }
+            </Actions>
+            <ChildContent>
+            <MudSimpleTable Dense="true" Hover="true">
+                <thead>
+                    <tr><th>@T("Server")</th><th>@T("State")</th><th>PID</th><th>@T("Started")</th><th>@T("Restarts")</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in repack)
+                    {
+                        <tr>
+                            <td>
+                                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                                    <MudIcon Icon="@(s.Profile.Role == ServerRole.Auth ? TrionIcons.Logon : Icons.Material.Filled.Public)" Size="Size.Small" Color="Color.Primary" />
+                                    <MudText Typo="Typo.body2">@RoleServer(s)</MudText>
+                                </MudStack>
+                            </td>
+                            <td><StatusBadge Info="@s.Describe()" /></td>
+                            <td>@(s.Status?.Pid?.ToString() ?? "–")</td>
+                            <td>@(s.Status?.StartedAt?.ToLocalTime().ToString("HH:mm:ss") ?? "–")</td>
+                            <td>@(s.Status?.RestartCount ?? 0)</td>
+                            <td align="right">
+                                <MudStack Row="true" Spacing="1" Justify="Justify.FlexEnd">
+                                    @if (s.IsActive)
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt"
+                                                   Disabled="Busy" OnClick="@(() => Run(() => Orchestrator.RestartAsync(s.Id), T("Restart {0}", s.Title)))">@T("Restart")</MudButton>
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                                                   Disabled="Busy" OnClick="@(() => Run(() => Orchestrator.StopAsync(s.Id), T("Stop {0}", s.Title)))">@T("Stop")</MudButton>
+                                    }
+                                    else
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                                   Disabled="Busy" OnClick="@(() => Run(() => Orchestrator.StartAsync(s.Id), T("Start {0}", s.Title)))">@T("Start")</MudButton>
+                                    }
+                                </MudStack>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+
+            @foreach (var s in repack.Where(s => s.State == ProcessState.Crashed && !string.IsNullOrEmpty(s.Status?.LastError)))
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@RoleServer(s): @s.Status!.LastError</MudAlert>
+            }
+            </ChildContent>
+        </SettingsCard>
+    }
+}
+</CardStack>
+
+@code {
+    private IReadOnlyList<ServerView>         _servers  = [];
+    private IReadOnlyList<InfraServiceStatus> _services = [];
+    private string? _active;   // the repack Start all starts (the chosen one, else the first)
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        _loading = false;
+        Every(TimeSpan.FromSeconds(3), RefreshAsync);
+    }
+
+    private async Task RefreshAsync()
+    {
+        _servers  = await Orchestrator.GetServersAsync(Disposing);
+        _services = Infra.GetStatuses();
+        _active   = ServerOrchestratorExtensions.ActiveRepack(_servers, await Orchestrator.GetChosenRepackAsync(Disposing));
+    }
+
+    private bool Several => _servers.Select(s => s.Profile.RepackSlug).Distinct().Count() > 1;
+
+    private string NameOf(string? slug) =>
+        _servers.FirstOrDefault(s => s.Profile.RepackSlug == slug)?.Profile.RepackName ?? slug ?? "";
+
+    private Task ChooseAsync(string slug) => Run(() => Orchestrator.ChooseRepackAsync(slug, Disposing), T("Choose the repack"));
+
+    private Task StopRepackAsync(string slug) => Run(async () =>
+    {
+        // World first, then auth, like Stop all
+        foreach (var s in _servers.Where(s => s.Profile.RepackSlug == slug && s.IsActive).OrderBy(s => s.Profile.Role == ServerRole.World ? 0 : 1))
+            await Orchestrator.StopAsync(s.Id, Disposing);
+    }, T("Stop {0}", NameOf(slug)));
+
+    private InfraServiceStatus? Database =>
+        _services.FirstOrDefault(s => s.Service == InfraService.Database && s.IsManaged && s.IsInstalled);
+
+    private string Summary(int running, int crashed)
+    {
+        var repacks = _servers.Select(s => s.Profile.RepackSlug).Distinct().Count();
+        var text = repacks == 1
+            ? T("{0} of {1} game servers running, from one repack.", running, _servers.Count)
+            : T("{0} of {1} game servers running, from {2} repacks.", running, _servers.Count, repacks);
+        return crashed > 0 ? text + " " + T("{0} crashed.", crashed) : text;
+    }
+
+    private Task StartAllAsync() => Run(() => Orchestrator.StartAllAsync(Infra, Failed, Disposing), T("Start all"));
+    private Task StopAllAsync()  => Run(() => Orchestrator.StopAllAsync(Infra, Failed, Disposing), T("Stop all"));
+
+    private async Task Run(Func<Task> action, string label)
+    {
+        await RunAsync(action, e => Failed(label, e));
+        await RefreshAsync();
+    }
+
+    private string RoleServer(ServerView s) => s.Profile.Role == ServerRole.Auth ? T("Auth server") : T("World server");
+
+    private void Failed(string what, Exception e) => Snackbar.Add(T("{0} failed: {1}", what, e.Message), Severity.Error);
+}

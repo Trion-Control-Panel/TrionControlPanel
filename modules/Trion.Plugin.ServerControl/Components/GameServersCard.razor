@@ -1,0 +1,56 @@
+@* The Dashboard's "Game servers" card (PanelPlacement.Dashboard), so it shows only while Server Control
+   is installed: how many world and auth servers run, and since when. Read only: servers are started and
+   stopped in Server Control (the bottom bar and its Settings pages); the Dashboard draws the heading with
+   the link there. *@
+@inherits TrionComponentBase
+
+@inject IServerOrchestrator Servers
+
+@if (_servers.Count == 0)
+{
+    <EmptyState Compact="true" Icon="@Icons.Material.Filled.Public" Text="@T("No game servers installed yet.")" />
+}
+else
+{
+    <MudStack Spacing="3">
+        @foreach (var (role, label, icon) in Roles)
+        {
+            var all     = _servers.Where(s => s.Profile.Role == role).ToList();
+            var running = all.Where(s => s.Status?.State == ProcessState.Running).ToList();
+            <MudStack Spacing="1">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudIcon Icon="@icon" Size="Size.Small" />
+                    <MudText Typo="Typo.body1">@T(label)</MudText>
+                    <MudSpacer />
+                    <StatusBadge State="@(running.Count > 0 ? StatusState.Up : StatusState.Neutral)"
+                                 Text="@T("{0} of {1} running", running.Count, all.Count)" />
+                </MudStack>
+                @foreach (var s in running)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @s.Profile.RepackName · @(s.Status?.StartedAt is { } at ? T("running {0}", MetricsFormatter.FormatDuration(DateTimeOffset.Now - at)) : T("running"))
+                    </MudText>
+                }
+            </MudStack>
+        }
+    </MudStack>
+}
+
+@code {
+    // The labels are English here and translated where they are drawn
+    private static readonly (ServerRole Role, string Label, string Icon)[] Roles =
+    [
+        (ServerRole.World, /*T*/ "World servers", Icons.Material.Filled.Public),
+        (ServerRole.Auth,  /*T*/ "Auth servers",  TrionIcons.Logon),
+    ];
+
+    private IReadOnlyList<ServerView> _servers = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        Every(TimeSpan.FromSeconds(5), LoadAsync);
+    }
+
+    private async Task LoadAsync() => _servers = await Servers.GetServersAsync(Disposing);
+}

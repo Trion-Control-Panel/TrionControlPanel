@@ -1,0 +1,217 @@
+@* The bottom bar (a PluginFooterPanel), like Trion Desktop's server bar: one toggle per
+   server -- the database, then each repack's auth (logon) and world server, then the web
+   server. A button is lit while that server runs; pressing it starts or stops it. Order: the
+   database and the web server, then the repack's Logon and World, then (with several repacks) a
+   button naming the repack that runs, whose menu picks another (the same choice as in Settings →
+   Server Control). The details are in Settings → Server Control. The SDK's FooterButtons, drawn by Trion's theme like the
+   side panel's items and all one size; the bar centres them. *@
+@inherits TrionComponentBase
+
+@inject IServerOrchestrator     Orchestrator
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+@inject IDialogService          Dialogs
+@inject NavigationManager       Nav
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.Center" Spacing="2" role="group" aria-label="@T("Servers")">
+    @if (Database is { } db)
+    {
+        @ServiceButton(db, T("Database"))
+    }
+    @if (WebServer is { } web)
+    {
+        @ServiceButton(web, T("Web"))
+    }
+    @if (Database is not null || WebServer is not null)
+    {
+        <MudDivider Vertical="true" FlexItem="true" />
+    }
+
+    @if (_servers.Count == 0)
+    {
+        <EmptyState Compact="true" Text="@(HostPlatform.IsWindows ? T("No game servers yet: install a repack.") : T("No game servers yet: add one under Custom servers."))" />
+    }
+    else
+    {
+        @foreach (var s in _servers.Where(s => s.Profile.RepackSlug == _active))
+        {
+            @ServerButton(s)
+        }
+
+        // Several repacks: a button with the one that runs, and a menu to pick another
+        @if (Repacks.Count > 1)
+        {
+            <MudDivider Vertical="true" FlexItem="true" />
+            <MudMenu AnchorOrigin="Origin.TopCenter" TransformOrigin="Origin.BottomCenter" Dense="true">
+                <ActivatorContent>
+                    <FooterButton Label="@NameOf(_active)" Menu="true" Wide="true"
+                                  State="@RepackState(_active)" Title="@T("Repack: {0}. Change it", NameOf(_active))"
+                                  OnClick="e => context.ToggleAsync(e)" />
+                </ActivatorContent>
+                <ChildContent>
+                    @foreach (var slug in Repacks)
+                    {
+                        <MudMenuItem OnClick="() => ChooseAsync(slug)" Icon="@(slug == _active ? Icons.Material.Filled.Check : null)">
+                            <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                                <MudText Typo="Typo.body2">@NameOf(slug)</MudText>
+                                @if (RepackState(slug) is var state && state != StatusState.Neutral)
+                                {
+                                    <StatusBadge State="state" Text="@(state switch { StatusState.Up => T("Running"), StatusState.Down => T("Crashed"), _ => T("Busy") })" />
+                                }
+                            </MudStack>
+                        </MudMenuItem>
+                    }
+                </ChildContent>
+            </MudMenu>
+        }
+    }
+</MudStack>
+
+@code {
+    private IReadOnlyList<ServerView>         _servers  = [];
+    private IReadOnlyList<InfraServiceStatus> _services = [];
+    private string?                           _active;   // the repack chosen to run (else the first)
+    private readonly HashSet<string>          _pending  = [];   // pressed, waiting for the state to change
+
+    private InfraServiceStatus? Database  => Managed(InfraService.Database);
+    private InfraServiceStatus? WebServer => Managed(InfraService.WebServer);
+
+    // Shown whenever Trion manages it on this platform; disabled until it is installed
+    private InfraServiceStatus? Managed(InfraService s) =>
+        _services.FirstOrDefault(x => x.Service == s && x.IsManaged);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync();
+        Infra.ProgressChanged += OnInfraProgress;
+        WhenDisposed(() => Infra.ProgressChanged -= OnInfraProgress);
+        Every(TimeSpan.FromSeconds(2), RefreshAsync);
+    }
+
+    private List<string> Repacks => [.. _servers.Select(s => s.Profile.RepackSlug).Distinct()];
+
+    private string NameOf(string? slug) =>
+        _servers.FirstOrDefault(s => s.Profile.RepackSlug == slug)?.Profile.RepackName ?? "";
+
+    // A repack's state, from its servers: crashed, busy, running or stopped
+    private StatusState RepackState(string? slug)
+    {
+        var mine = _servers.Where(s => s.Profile.RepackSlug == slug).ToList();
+        return mine.Any(s => s.State == ProcessState.Crashed) ? StatusState.Down
+             : mine.Any(s => s.State.ToStatus() == StatusState.Busy) ? StatusState.Busy
+             : mine.Any(s => s.State == ProcessState.Running) ? StatusState.Up : StatusState.Neutral;
+    }
+
+    // The menu chooses the repack that runs (the same choice as in Settings → Server Control)
+    private async Task ChooseAsync(string slug)
+    {
+        try
+        {
+            await Orchestrator.ChooseRepackAsync(slug, Disposing);
+            _active = slug;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Snackbar.Add(T("{0} failed: {1}", T("Choose the repack"), ex.Message), Severity.Error);
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _servers  = await Orchestrator.GetServersAsync(Disposing);
+        _services = Infra.GetStatuses();
+        _active   = ServerOrchestratorExtensions.ActiveRepack(_servers, await Orchestrator.GetChosenRepackAsync(Disposing));
+    }
+
+    private void OnInfraProgress(InfraService _) => Refresh(() => _services = Infra.GetStatuses());
+
+    // -- Buttons ---------------------------------------------------------------------
+
+    private RenderFragment ServerButton(ServerView s) => __builder =>
+    {
+        var status = s.State.ToStatus();
+        var busy   = _pending.Contains(s.Id) || status == StatusState.Busy;
+        var on     = status == StatusState.Up;
+        var auth   = s.Profile.Role == ServerRole.Auth;
+        var name   = auth ? T("Logon") : T("World");
+        var tip    = busy ? $"{name}: {StateWord(s.State)}"
+                   : on   ? (auth ? T("Stop the logon server") : T("Stop the world server"))
+                   :        (auth ? T("Start the logon server") : T("Start the world server"));
+        if (status == StatusState.Down && s.Status?.LastError is { Length: > 0 } err) tip += " " + T("(crashed: {0})", err);
+
+        <FooterButton Icon="@(s.Profile.Role == ServerRole.Auth ? TrionIcons.Logon : TrionIcons.World)" Label="@name"
+                      State="@(busy ? StatusState.Busy : status)" Title="@tip" Pressed="on" Disabled="busy"
+                      OnClick="() => ToggleServerAsync(s)" />
+    };
+
+    private RenderFragment ServiceButton(InfraServiceStatus s, string name) => __builder =>
+    {
+        var info = s.Describe();
+        var busy = info.State == StatusState.Busy || _pending.Contains(s.Service.ToString());
+        var kept = s.IsProcessRunning && s.HoldsTrionSettings;   // stopping it would stop Trion: restarted instead
+        var tip  = busy ? $"{s.DisplayName}: {s.LastMessage}"
+                 : !s.IsInstalled ? T("{0} is not installed. Click to install it", s.DisplayName)
+                 : kept ? T("{0} runs. Trion keeps its own settings in it: click to restart it", s.DisplayName)
+                 : s.IsProcessRunning ? T("Stop {0}", s.DisplayName) : T("Start {0}", s.DisplayName);
+
+        // Not installed: a blue dot, and the click leads to where it is installed
+        <FooterButton Icon="@(s.Service == InfraService.Database ? TrionIcons.Database : TrionIcons.Web)" Label="@name"
+                      State="@(busy ? StatusState.Busy : !s.IsInstalled ? StatusState.Info : s.IsProcessRunning ? StatusState.Up : StatusState.Neutral)" Title="@tip"
+                      Pressed="s.IsProcessRunning" Disabled="busy"
+                      OnClick="() => ToggleServiceAsync(s)" />
+    };
+
+    // What a server is doing right now, for a button's tooltip
+    private string StateWord(ProcessState state) => state switch
+    {
+        ProcessState.Starting   => T("Starting..."),
+        ProcessState.Stopping   => T("Stopping..."),
+        ProcessState.Restarting => T("Restarting..."),
+        _                       => T("Working..."),
+    };
+
+    // Stop applies while it runs or is on its way up
+    private Task ToggleServerAsync(ServerView s) =>
+        Press(s.Id, s.IsActive ? () => Orchestrator.StopAsync(s.Id) : () => Orchestrator.StartAsync(s.Id),
+              s.IsActive ? T("Stop {0}", s.Title) : T("Start {0}", s.Title));
+
+    private async Task ToggleServiceAsync(InfraServiceStatus s)
+    {
+        if (!s.IsInstalled)
+        {
+            Nav.NavigateTo("settings?tab=server-control-services");
+            return;
+        }
+        if (s.IsProcessRunning && s.HoldsTrionSettings)
+        {
+            if (await Dialogs.ShowMessageBoxAsync(T("Restart {0}", s.DisplayName),
+                    T("Trion keeps its own settings in this MySQL, so it is restarted instead of stopped. Trion and the game servers lose it for a few seconds."),
+                    yesText: T("Restart"), cancelText: T("Cancel")) == true)
+                await Press(s.Service.ToString(), () => Infra.RestartAsync(s.Service), T("Restart {0}", s.DisplayName));
+            return;
+        }
+        await Press(s.Service.ToString(),
+              s.IsProcessRunning ? () => Infra.StopAsync(s.Service) : () => InfraStart.StartAsync(Infra, Dialogs, s.Service),
+              s.IsProcessRunning ? T("Stop {0}", s.DisplayName) : T("Start {0}", s.DisplayName));
+    }
+
+    // Each button waits on its own (several can be pressed at once), so not RunAsync's one Busy flag
+    private async Task Press(string key, Func<Task> action, string what)
+    {
+        if (!_pending.Add(key)) return;
+        StateHasChanged();
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(T("{0} failed: {1}", what, ex.Message), Severity.Error);
+        }
+        finally
+        {
+            _pending.Remove(key);
+            await RefreshAsync();
+        }
+    }
+}

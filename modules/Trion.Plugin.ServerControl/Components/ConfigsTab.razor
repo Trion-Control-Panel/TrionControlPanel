@@ -1,0 +1,259 @@
+@* Settings → Server Control → Server configuration: the .conf files of each installed server (repacks, built and custom
+   servers), through the host's IServerConfigs (SDK 2.11). Each "Key = Value" line is a row with the comment above it as
+   its help; changed values are saved together (the file before is kept as .conf.bak), and running servers are offered a
+   restart, since a server reads its configuration when it starts. *@
+@inherits TrionComponentBase
+
+@inject IServerOrchestrator Orchestrator
+@inject IServerConfigs      Configs
+@inject ISnackbar           Snackbar
+@inject IDialogService      Dialogs
+
+<CardStack>
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_repacks.Count == 0)
+{
+    <EmptyState Icon="@Icons.Material.Filled.Tune"
+                Text="@T("No game servers yet. Once a server is installed, built or added, its configuration files can be edited here.")" />
+}
+else
+{
+    <SettingsCard Title="@T("Server configuration")" Icon="@Icons.Material.Filled.Tune"
+                  Helper="@T("The settings of each server's configuration files. A server reads them when it starts: restart it after a change.")">
+        <MudStack Row="true" Spacing="3" Wrap="Wrap.Wrap">
+            @if (_repacks.Count > 1)
+            {
+                <MudSelect T="string" Label="@T("Server")" Value="_repack" ValueChanged="PickRepackAsync" Dense="true" Disabled="Busy">
+                    @foreach (var (slug, name) in _repacks)
+                    {
+                        <MudSelectItem Value="@slug">@name</MudSelectItem>
+                    }
+                </MudSelect>
+            }
+            <MudSelect T="string" Label="@T("File")" Value="_path" ValueChanged="PickFileAsync" Dense="true" Disabled="@(Busy || _files.Count == 0)">
+                @foreach (var f in _files)
+                {
+                    <MudSelectItem Value="@f.Path">@f.Path@(f.FromDist ? T(" (not created yet)") : "")</MudSelectItem>
+                }
+            </MudSelect>
+            <MudTextField T="string" Value="_search" ValueChanged="@(v => { _search = v; _page = 1; })" Immediate="true" DebounceInterval="250" Clearable="true"
+                          Label="@T("Search")" Placeholder="@T("Key or description")" Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Filled.Search" Dense="true" />
+        </MudStack>
+
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_error</MudAlert>
+        }
+        else if (_files.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">@T("This server has no configuration files (.conf) in its folder.")</MudAlert>
+        }
+        else if (_file?.FromDist == true)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">@T("{0} does not exist yet: these are the defaults of {0}.dist. Saving creates it.", _file.Name)</MudAlert>
+        }
+    </SettingsCard>
+
+    @if (_text is not null && _error is null)
+    {
+        var rows = Rows();
+        <SettingsCard Title="@(_file?.Name ?? "")" Icon="@Icons.Material.Filled.Description"
+                      Helper="@T("{0} settings, {1} shown.", _entries.Count, rows.Count)">
+            <Actions>
+                @if (_changes.Count > 0)
+                {
+                    <StatusBadge State="StatusState.Busy" Text="@T("{0} changed", _changes.Count)" />
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="Busy" OnClick="Undo">@T("Undo")</MudButton>
+                }
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+                           Disabled="@(Busy || _changes.Count == 0)" OnClick="SaveAsync">@T("Save")</MudButton>
+            </Actions>
+            <ChildContent>
+                @if (_restart.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                        @T("Saved. The running servers still use the settings they started with.")
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Warning" Class="ml-2" Disabled="Busy"
+                                   StartIcon="@Icons.Material.Filled.RestartAlt" OnClick="RestartAsync">@T("Restart them")</MudButton>
+                    </MudAlert>
+                }
+                @if (Busy)
+                {
+                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Size="Size.Small" Class="mb-3" />
+                }
+                @foreach (var e in rows.Skip((_page - 1) * PageSize).Take(PageSize))
+                {
+                    <MudGrid Spacing="2" Class="py-2">
+                        <MudItem xs="12" md="7">
+                            <MudText Typo="Typo.body2" Color="Color.Primary"><b>@e.Key</b></MudText>
+                            @if (Help(e) is { Length: > 0 } help)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">@help</MudText>
+                            }
+                        </MudItem>
+                        <MudItem xs="12" md="5">
+                            <MudTextField T="string" Value="@ValueOf(e)" ValueChanged="@(v => Change(e, v))" Immediate="true"
+                                          Variant="Variant.Outlined" Margin="Margin.Dense" FullWidth="true" aria-label="@e.Key"
+                                          Error="@(ProblemOf(e) is not null)" ErrorText="@ProblemOf(e)"
+                                          Adornment="@(_changes.ContainsKey(e.Key) ? Adornment.End : Adornment.None)"
+                                          AdornmentIcon="@Icons.Material.Filled.Edit" AdornmentColor="Color.Warning" />
+                        </MudItem>
+                    </MudGrid>
+                    <MudDivider />
+                }
+                @if (rows.Count > PageSize)
+                {
+                    <div class="d-flex justify-center mt-3">
+                        <MudPagination Count="@((rows.Count + PageSize - 1) / PageSize)" Selected="_page" SelectedChanged="@(p => _page = p)" Color="Color.Primary" />
+                    </div>
+                }
+            </ChildContent>
+        </SettingsCard>
+    }
+}
+</CardStack>
+
+@code {
+    private bool _loading = true;
+    private List<(string Slug, string Name)> _repacks = [];
+    private string? _repack;
+    private List<ServerConfigFile> _files = [];
+    private string? _path;
+    private ServerConfigFile? _file;
+    private string? _text;
+    private IReadOnlyList<ServerConfigEntry> _entries = [];
+    private readonly Dictionary<string, string> _changes = new(StringComparer.Ordinal);
+    private List<string> _restart = [];
+    private string? _search;
+    private int _page = 1;
+    private const int PageSize = 25;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var servers = await Orchestrator.GetServersAsync();
+            _repacks = [.. servers.GroupBy(s => s.Profile.RepackSlug).Select(g => (g.Key, g.First().Profile.RepackName))];
+            var chosen = await Orchestrator.GetChosenRepackAsync();
+            var first  = _repacks.Any(r => r.Slug == chosen) ? chosen : _repacks.FirstOrDefault().Slug;
+            if (first is not null) await PickRepackAsync(first);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        _loading = false;
+    }
+
+    private async Task PickRepackAsync(string slug)
+    {
+        if (!await LeaveChangesAsync()) return;
+        _repack = slug; _files = []; _path = null; _file = null; _text = null; _entries = []; _changes.Clear(); _restart = []; _error = null;
+        await RunAsync(async () =>
+        {
+            try
+            {
+                _files = [.. await Configs.ListAsync(slug)];
+                // The world server's own file first: it holds most of what people change
+                var start = _files.FirstOrDefault(f => f.Name is "worldserver.conf" or "mangosd.conf") ?? _files.FirstOrDefault();
+                if (start is not null) await LoadAsync(start.Path);
+            }
+            catch (Exception ex) { _error = ex.Message; }
+        });
+    }
+
+    private async Task PickFileAsync(string path)
+    {
+        if (!await LeaveChangesAsync()) return;
+        await RunAsync(() => LoadAsync(path));
+    }
+
+    private async Task LoadAsync(string path)
+    {
+        _path = path; _page = 1; _file = _files.FirstOrDefault(f => f.Path == path); _changes.Clear(); _restart = []; _error = null;
+        try
+        {
+            _text    = await Configs.ReadAsync(_repack!, path);
+            _entries = ServerConfigText.Parse(_text);
+        }
+        catch (Exception ex) { _text = null; _entries = []; _error = ex.Message; }
+    }
+
+    private List<ServerConfigEntry> Rows()
+    {
+        var q = _search?.Trim();
+        return string.IsNullOrEmpty(q)
+            ? [.. _entries]
+            : [.. _entries.Where(e => e.Key.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Help.Contains(q, StringComparison.OrdinalIgnoreCase))
+                // The key itself first, then keys that contain it, then the ones whose description mentions it
+                .OrderBy(e => e.Key.Equals(q, StringComparison.OrdinalIgnoreCase) ? 0 : e.Key.Contains(q, StringComparison.OrdinalIgnoreCase) ? 1 : 2)];
+    }
+
+    private string ValueOf(ServerConfigEntry e) => _changes.TryGetValue(e.Key, out var v) ? v : e.Value;
+
+    private string? ProblemOf(ServerConfigEntry e) =>
+        _changes.TryGetValue(e.Key, out var v) && ServerConfigText.Problem(v) is { } p ? T(p) : null;
+
+    private void Change(ServerConfigEntry e, string? value)
+    {
+        value ??= "";
+        if (value == e.Value) _changes.Remove(e.Key); else _changes[e.Key] = value;
+        _restart = [];
+    }
+
+    private void Undo() => _changes.Clear();
+
+    /// <summary>The comment above a key, without the key's own name and the files' upper-case section headings.</summary>
+    private static string Help(ServerConfigEntry e) => string.Join(" ", e.Help.Split('\n')
+        .Where(l => l != e.Key && l.Any(char.IsLower)));
+
+    private async Task SaveAsync()
+    {
+        if (_changes.Values.Any(v => ServerConfigText.Problem(v) is not null))
+        {
+            Snackbar.Add(T("Some values cannot be saved: see the fields marked red."), Severity.Warning);
+            return;
+        }
+        await RunAsync(async () =>
+        {
+            try
+            {
+                var text = ServerConfigText.Set(_text!, _changes);
+                await Configs.SaveAsync(_repack!, _path!, text);
+                var count = _changes.Count;
+                _files   = [.. await Configs.ListAsync(_repack!)];
+                await LoadAsync(_path!);
+                Snackbar.Add(T("{0} saved ({1} changed).", _file?.Name ?? _path!, count), Severity.Success);
+                var servers = await Orchestrator.GetServersAsync();
+                _restart = [.. servers.Where(s => s.Profile.RepackSlug == _repack && s.IsActive).Select(s => s.Id)];
+            }
+            catch (Exception ex) { Snackbar.Add(ex.Message, Severity.Error); }
+        });
+    }
+
+    private async Task RestartAsync()
+    {
+        var ids = _restart;
+        await RunAsync(async () =>
+        {
+            try
+            {
+                foreach (var id in ids) await Orchestrator.RestartAsync(id);
+                _restart = [];
+                Snackbar.Add(T("Restarting."), Severity.Info);
+            }
+            catch (Exception ex) { Snackbar.Add(ex.Message, Severity.Error); }
+        });
+    }
+
+    /// <summary>Unsaved changes: asks before they are dropped.</summary>
+    private async Task<bool> LeaveChangesAsync()
+    {
+        if (_changes.Count == 0) return true;
+        var ok = await Dialogs.ShowMessageBoxAsync(T("Unsaved changes"),
+            T("{0} changed settings are not saved yet. Drop them?", _changes.Count), yesText: T("Drop them"), cancelText: T("Cancel"));
+        return ok == true;
+    }
+}

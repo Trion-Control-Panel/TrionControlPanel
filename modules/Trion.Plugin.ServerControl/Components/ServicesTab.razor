@@ -1,0 +1,102 @@
+@* Settings → Server Control → Database and web: the MySQL the game servers keep their data in,
+   and the web server, where Trion runs them: installed or not, started, stopped and restarted
+   here and in the bottom bar (configured in Settings → MySQL and Web Server). The MySQL Trion
+   keeps its own settings in is restarted, never stopped. *@
+@inject IDialogService          Dialogs
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+
+<CardStack>
+    <SettingsCard Title="@T("Database and web")" Icon="@Icons.Material.Filled.Storage"
+                  Helper="@T("The database the game servers keep their accounts, characters and world in, and the web server.")">
+        @if (Database is { HoldsTrionSettings: true })
+        {
+            <HelpText>@T("Trion keeps its own settings in this MySQL too, so it is restarted instead of stopped: Stop all leaves it running.")</HelpText>
+        }
+        @if (Services.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Filled.Storage" Compact="true"
+                        Text="@T("Trion does not manage a database or web server on this system.")" />
+        }
+        else
+        {
+            <MudSimpleTable Dense="true" Hover="true" Class="mt-2">
+                <thead>
+                    <tr><th>@T("Service")</th><th>@T("State")</th><th>PID</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var s in Services)
+                    {
+                        <tr>
+                            <td>
+                                <MudStack Row="true" Spacing="2" AlignItems="AlignItems.Center">
+                                    <MudIcon Icon="@(s.Service == InfraService.Database ? TrionIcons.Database : TrionIcons.Web)" Size="Size.Small" Color="Color.Primary" />
+                                    <MudText Typo="Typo.body2">@s.DisplayName</MudText>
+                                </MudStack>
+                            </td>
+                            <td><StatusBadge Info="@s.Describe()" /></td>
+                            <td>@(s.ProcessId?.ToString() ?? "–")</td>
+                            <td align="right">
+                                <MudStack Row="true" Spacing="1" Justify="Justify.FlexEnd">
+                                    @if (!s.IsInstalled)
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download"
+                                                   Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(() => Infra.InstallAsync(s.Service), T("Install {0}", s.DisplayName)))">@T("Install")</MudButton>
+                                    }
+                                    else if (s.IsProcessRunning)
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt"
+                                                   Disabled="@(Busy || s.IsBusy)" OnClick="@(() => RestartAsync(s))">@T("Restart")</MudButton>
+                                        @if (!s.HoldsTrionSettings)
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                                                       Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(() => Infra.StopAsync(s.Service), T("Stop {0}", s.DisplayName)))">@T("Stop")</MudButton>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PlayArrow"
+                                                   Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(() => InfraStart.StartAsync(Infra, Dialogs, s.Service), T("Start {0}", s.DisplayName)))">@T("Start")</MudButton>
+                                    }
+                                </MudStack>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        }
+    </SettingsCard>
+</CardStack>
+
+@code {
+    private IReadOnlyList<InfraServiceStatus> _services = [];
+
+    protected override void OnInitialized()
+    {
+        _services = Infra.GetStatuses();
+        Every(TimeSpan.FromSeconds(3), () => { _services = Infra.GetStatuses(); return Task.CompletedTask; });
+    }
+
+    /// <summary>The database and web server, where Trion manages them, installed or not.</summary>
+    private List<InfraServiceStatus> Services => [.. _services.Where(s => s.IsManaged)];
+
+    private InfraServiceStatus? Database => Services.FirstOrDefault(s => s.Service == InfraService.Database);
+
+    // The settings database: Trion and the game servers lose it for a few seconds, so ask first
+    private async Task RestartAsync(InfraServiceStatus s)
+    {
+        if (s.HoldsTrionSettings && await Dialogs.ShowMessageBoxAsync(T("Restart {0}", s.DisplayName),
+                T("Trion keeps its own settings in this MySQL: Trion and the game servers lose it for a few seconds while it restarts."),
+                yesText: T("Restart"), cancelText: T("Cancel")) != true)
+            return;
+        await Run(() => Infra.RestartAsync(s.Service), T("Restart {0}", s.DisplayName));
+    }
+
+    private async Task Run(Func<Task> action, string label)
+    {
+        await RunAsync(action, e => Snackbar.Add(T("{0} failed: {1}", label, e.Message), Severity.Error));
+        _services = Infra.GetStatuses();
+    }
+}

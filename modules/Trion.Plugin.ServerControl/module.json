@@ -1,0 +1,6 @@
+{
+  "slug": "server-control",
+  "name": "Server Control",
+  "description": "Start, stop, restart and monitor the world and auth servers of installed repacks.",
+  "author": "Trion"
+}
