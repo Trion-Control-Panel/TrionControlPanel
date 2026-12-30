@@ -1,0 +1,20 @@
+{
+  "Event Log": "Ereignisprotokoll",
+  "Live view of Trion's recent log entries, with level filter and search, and the latest warnings and errors on the Dashboard.": "Live-Ansicht der letzten Protokolleinträge von Trion, mit Filter nach Stufe und Suche, und die neuesten Warnungen und Fehler auf dem Dashboard.",
+  "Recent events": "Letzte Ereignisse",
+  "What Trion has been doing: the latest 500 entries, newest first. The full history is in the log files.": "Was Trion getan hat: die letzten 500 Einträge, die neuesten zuerst. Der vollständige Verlauf steht in den Protokolldateien.",
+  "Search": "Suchen",
+  "Minimum level": "Mindeststufe",
+  "Live": "Live",
+  "Clear": "Leeren",
+  "Time": "Zeit",
+  "Level": "Stufe",
+  "Source": "Quelle",
+  "Message": "Meldung",
+  "No log entries match.": "Kein Protokolleintrag passt.",
+  "Debug": "Debug",
+  "Info": "Info",
+  "Warning": "Warnung",
+  "Error": "Fehler",
+  "No warnings or errors. All quiet.": "Keine Warnungen oder Fehler. Alles ruhig."
+}

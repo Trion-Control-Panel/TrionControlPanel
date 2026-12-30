@@ -1,0 +1,56 @@
+@* The Dashboard's "Recent events" card (PanelPlacement.Dashboard): the latest warnings and
+   errors from Trion's event log, newest first. The Dashboard draws the card and its heading
+   with the link to the Event Log; this is its content. Updates live. *@
+@inherits TrionComponentBase
+
+@inject IHostEventLog Log
+
+@if (_events.Count == 0)
+{
+    <EmptyState Compact="true" Icon="@Icons.Material.Filled.CheckCircle" Text="@T("No warnings or errors. All quiet.")" />
+}
+else
+{
+    <MudStack Spacing="2">
+        @foreach (var e in _events)
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Start" Spacing="2">
+                <MudIcon Icon="@(e.Level == HostLogLevel.Error ? Icons.Material.Filled.Error : Icons.Material.Filled.Warning)" Size="Size.Small"
+                         Color="@(e.Level == HostLogLevel.Error ? Color.Error : Color.Warning)" Class="mt-1" aria-label="@(e.Level == HostLogLevel.Error ? T("Error") : T("Warning"))" />
+                <MudStack Spacing="0">
+                    <MudText Typo="Typo.body2">@Short(e.Message)</MudText>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">@e.Category · @MetricsFormatter.FormatAgo(e.Timestamp)</MudText>
+                </MudStack>
+            </MudStack>
+        }
+    </MudStack>
+}
+
+@code {
+    private const int Shown = 6;
+    private List<HostLogEntry> _events = [];
+
+    protected override void OnInitialized()
+    {
+        Load();
+        Log.EntryAdded += OnEntry;
+        WhenDisposed(() => Log.EntryAdded -= OnEntry);
+    }
+
+    private void Load() =>
+        _events = Log.GetRecent().Where(IsShown).Reverse().Take(Shown).ToList();
+
+    // One line of the message is enough on the Dashboard; the Event Log has the rest
+    private static string Short(string message)
+    {
+        var line = message.Split('\n')[0].Trim();
+        return line.Length <= 110 ? line : line[..109].TrimEnd() + "…";
+    }
+
+    private static bool IsShown(HostLogEntry e) => e.Level is HostLogLevel.Warning or HostLogLevel.Error;
+
+    private void OnEntry(HostLogEntry e)
+    {
+        if (IsShown(e)) Refresh(Load);
+    }
+}

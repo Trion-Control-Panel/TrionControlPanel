@@ -1,0 +1,20 @@
+{
+  "Event Log": "Jurnal de evenimente",
+  "Live view of Trion's recent log entries, with level filter and search, and the latest warnings and errors on the Dashboard.": "Vizualizare în timp real a ultimelor intrări din jurnalul Trion, cu filtru după nivel și căutare, și cele mai recente avertismente și erori pe Dashboard.",
+  "Recent events": "Evenimente recente",
+  "What Trion has been doing: the latest 500 entries, newest first. The full history is in the log files.": "Ce a făcut Trion: ultimele 500 de intrări, cele mai noi primele. Istoricul complet se află în fișierele de jurnal.",
+  "Search": "Caută",
+  "Minimum level": "Nivel minim",
+  "Live": "În timp real",
+  "Clear": "Golește",
+  "Time": "Ora",
+  "Level": "Nivel",
+  "Source": "Sursă",
+  "Message": "Mesaj",
+  "No log entries match.": "Nicio intrare din jurnal nu se potrivește.",
+  "Debug": "Depanare",
+  "Info": "Informație",
+  "Warning": "Avertisment",
+  "Error": "Eroare",
+  "No warnings or errors. All quiet.": "Niciun avertisment și nicio eroare. Totul e liniștit."
+}

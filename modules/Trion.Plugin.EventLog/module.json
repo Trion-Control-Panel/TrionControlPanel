@@ -1,0 +1,6 @@
+{
+  "slug": "event-log",
+  "name": "Event Log",
+  "description": "Live view of Trion's recent log entries, with level filter and search, and the latest warnings and errors on the Dashboard.",
+  "author": "Trion"
+}

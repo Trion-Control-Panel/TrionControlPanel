@@ -1,0 +1,109 @@
+@page "/event-log"
+@inherits TrionComponentBase
+
+@inject IHostEventLog Log
+
+<PageTitle>@T("Event Log") - Trion</PageTitle>
+
+<PageHeader Title="@T("Event Log")" Helper="@T("What Trion has been doing: the latest 500 entries, newest first. The full history is in the log files.")" />
+
+<MudGrid Spacing="2" Class="mb-4">
+    <MudItem xs="12" sm="6" md="4">
+        <MudTextField @bind-Value="_search" Placeholder="@T("Search")" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" DebounceInterval="200"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+    </MudItem>
+    <MudItem xs="12" sm="6" md="3">
+        <MudSelect T="HostLogLevel" @bind-Value="_minLevel" Label="@T("Minimum level")" Variant="Variant.Outlined"
+                   Margin="Margin.Dense">
+            @foreach (var level in Enum.GetValues<HostLogLevel>())
+            {
+                <MudSelectItem Value="level">@LevelName(level)</MudSelectItem>
+            }
+        </MudSelect>
+    </MudItem>
+    <MudItem xs="12" md="5">
+        <MudStack Row="true" AlignItems="AlignItems.Center">
+            <MudSwitch T="bool" @bind-Value="_follow" Color="Color.Primary" Label="@T("Live")" />
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteSweep"
+                       OnClick="ClearAll">@T("Clear")</MudButton>
+        </MudStack>
+    </MudItem>
+</MudGrid>
+
+<MudTable Items="Filtered" Dense="true" Hover="true" FixedHeader="true" Height="calc(100vh - 220px)"
+          RowsPerPage="200" Virtualize="true">
+    <HeaderContent>
+        <MudTh>@T("Time")</MudTh>
+        <MudTh>@T("Level")</MudTh>
+        <MudTh>@T("Source")</MudTh>
+        <MudTh>@T("Message")</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="@T("Time")">@context.Timestamp.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")</MudTd>
+        <MudTd DataLabel="@T("Level")">
+            <StatusBadge State="@context.Level.ToStatus()" Text="@LevelName(context.Level)" />
+        </MudTd>
+        <MudTd DataLabel="@T("Source")"><code>@context.Category</code></MudTd>
+        <MudTd DataLabel="@T("Message")"><code>@context.Message</code></MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <EmptyState Icon="@Icons.Material.Filled.ReceiptLong" Text="@T("No log entries match.")" />
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    private readonly List<HostLogEntry> _entries = [];
+    private HostLogLevel _minLevel = HostLogLevel.Info;
+    private string?      _search;
+    private bool         _follow = true;
+
+    // A level's name in the person's language. The entries themselves (source, message) stay as Trion logged them.
+    private string LevelName(HostLogLevel level) => level switch
+    {
+        HostLogLevel.Debug   => T("Debug"),
+        HostLogLevel.Info    => T("Info"),
+        HostLogLevel.Warning => T("Warning"),
+        HostLogLevel.Error   => T("Error"),
+        _                    => level.ToString(),
+    };
+
+    // Newest first, so live entries appear at the top.
+    private IEnumerable<HostLogEntry> Filtered
+    {
+        get
+        {
+            List<HostLogEntry> snapshot;
+            lock (_entries) snapshot = [.. _entries];
+
+            IEnumerable<HostLogEntry> q = snapshot.Where(e => e.Level >= _minLevel);
+            if (!string.IsNullOrWhiteSpace(_search))
+                q = q.Where(e => e.Message.Contains(_search, StringComparison.OrdinalIgnoreCase)
+                              || e.Category.Contains(_search, StringComparison.OrdinalIgnoreCase));
+            return q.Reverse();
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        _entries.AddRange(Log.GetRecent());
+        Log.EntryAdded += OnEntryAdded;
+        WhenDisposed(() => Log.EntryAdded -= OnEntryAdded);
+    }
+
+    private void OnEntryAdded(HostLogEntry entry)
+    {
+        lock (_entries)
+        {
+            _entries.Add(entry);
+            if (_entries.Count > 500) _entries.RemoveAt(0);
+        }
+        if (_follow) Refresh();
+    }
+
+    private void ClearAll()
+    {
+        Log.Clear();
+        lock (_entries) _entries.Clear();
+    }
+}
