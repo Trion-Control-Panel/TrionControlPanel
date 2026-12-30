@@ -1,0 +1,260 @@
+@page "/ddns-settings"
+@inherits TrionComponentBase
+
+@inject IDdnsUpdater       DdnsUpdater
+@inject IDdnsConfiguration DdnsConfig
+@inject ISnackbar          Snackbar
+
+<PageTitle>@T("DDNS Settings") - Trion</PageTitle>
+
+<PageHeader Title="@T("Dynamic DNS")" Helper="@T("Keeps a host name pointed at this machine's public IP, so players can reach your realm.")" />
+
+<MudGrid>
+    <MudItem xs="12" md="6">
+        <SettingsCard Title="@T("Last update")" Icon="@Icons.Material.Filled.History">
+            <Actions>
+                @if (_lastResult is not null)
+                {
+                    <StatusBadge State="@(_lastResult.Success ? StatusState.Up : StatusState.Down)"
+                                 Text="@(_lastResult.Success ? T("Success") : T("Failed"))" />
+                }
+            </Actions>
+            <ChildContent>
+                @if (_lastResult is null)
+                {
+                    <EmptyState Compact="true" Icon="@Icons.Material.Filled.History" Text="@T("No update has been performed yet.")" />
+                }
+                else
+                {
+                    <MudList T="string" Dense="true">
+                        @if (_lastResult.NewIp is not null)
+                        {
+                            <MudListItem Icon="@Icons.Material.Filled.Dns">
+                                @T("IP: {0}", _lastResult.NewIp)
+                            </MudListItem>
+                        }
+                        <MudListItem Icon="@Icons.Material.Filled.Schedule">
+                            @T("Time: {0} ({1})", _lastResult.Timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"), MetricsFormatter.FormatAgo(_lastResult.Timestamp))
+                        </MudListItem>
+                        @if (!string.IsNullOrEmpty(_lastResult.ErrorMessage))
+                        {
+                            <MudListItem Icon="@Icons.Material.Filled.Warning" IconColor="Color.Warning">
+                                @T("Error: {0}", _lastResult.ErrorMessage)
+                            </MudListItem>
+                        }
+                    </MudList>
+                }
+
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           StartIcon="@Icons.Material.Filled.Refresh"
+                           OnClick="ForceUpdateAsync"
+                           Disabled="_updating"
+                           Class="mt-3">
+                    @if (_updating)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    }
+                    @T("Update now")
+                </MudButton>
+            </ChildContent>
+        </SettingsCard>
+    </MudItem>
+
+    <MudItem xs="12" md="6">
+        <SettingsCard Title="@T("Configuration")" Icon="@Icons.Material.Filled.Tune">
+            <Actions>
+                <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Success"
+                           Label="@(_form.Enabled ? T("Auto-update on") : T("Auto-update off"))" />
+            </Actions>
+            <ChildContent>
+
+                @if (_view?.IsFromConfiguration == true)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+                        @T("Showing values from {0} or the {1} environment variables. Saving here overrides them.", "appsettings.json", "TRION_DDNS_*")
+                    </MudAlert>
+                }
+
+                <MudSelect T="DdnsProviderKind" @bind-Value="_form.Provider" Label="@T("Provider")" Variant="Variant.Outlined" Class="mb-2"
+                           HelperText="@T("{0} services; another one that speaks the dyndns2 protocol works too", DdnsProviders.All.Count)">
+                    <MudSelectItem Value="DdnsProviderKind.None">@T("None")</MudSelectItem>
+                    @foreach (var p in DdnsProviders.All.OrderBy(p => p.Kind == DdnsProviderKind.CustomDyndns2).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        <MudSelectItem Value="p.Kind">@p.Name</MudSelectItem>
+                    }
+                </MudSelect>
+
+                @if (Provider is { } info)
+                {
+                    @if (info.Note is not null)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@info.Note</MudAlert>
+                    }
+                    <MudTextField @bind-Value="_form.Hostname" Label="@T("Hostname")" Variant="Variant.Outlined" Class="mb-2"
+                                  HelperText="@info.HostnameHelp" />
+
+                    @foreach (var field in info.Fields)
+                    {
+                        var f = field;
+                        <MudTextField T="string" Value="@Get(f.Field)" ValueChanged="@(v => Set(f.Field, v))" Label="@(f.Optional ? T("{0} (optional)", f.Label) : f.Label)"
+                                      Variant="Variant.Outlined" Class="mb-2" InputType="@(f.IsSecret ? InputType.Password : InputType.Text)"
+                                      HelperText="@(f.IsSecret && HasStored(f.Field) ? T("Leave empty to keep the saved value") : f.Help)" />
+                    }
+
+                    @if (info.Website.Length > 0)
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Primary" StartIcon="@Icons.Material.Filled.OpenInNew"
+                                   Href="@info.Website" Target="_blank" rel="noopener" Class="mb-2">@T("Open {0}", info.Name)</MudButton>
+                    }
+
+                    <MudNumericField @bind-Value="_form.IntervalMinutes" Label="@T("Check every (minutes)")" Variant="Variant.Outlined"
+                                     Min="1" Max="1440" Class="mb-2"
+                                     HelperText="@T("Trion sends the address only when it changed (and once a day), so services do not block the host name")" />
+                }
+
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+                           Disabled="@(_saving || Missing().Count > 0)" OnClick="SaveAsync" Class="mt-2">@T("Save")</MudButton>
+                @if (Missing() is { Count: > 0 } missing)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Warning" Class="d-block mt-2">@T("Still needed: {0}.", string.Join(", ", missing))</MudText>
+                }
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-2">
+                    @T("Changes apply on the updater's next cycle, no restart needed.")
+                </MudText>
+            </ChildContent>
+        </SettingsCard>
+    </MudItem>
+</MudGrid>
+
+@code {
+    private DdnsUpdateResult? _lastResult;
+    private bool              _updating;
+    private bool              _saving;
+    private DdnsSettingsView? _view;
+    private Form              _form = new();
+
+    // The SDK's catalog comes in the person's language already: its names, labels and help texts are shown as they are
+    private DdnsProviderInfo? Provider => DdnsProviders.Find(_form.Provider);
+
+    // A secret saved for this provider: an empty field keeps it
+    private bool HasStored(DdnsField field) =>
+        _view is { } v && v.Settings.Provider == _form.Provider && field switch
+        {
+            DdnsField.Password => v.HasPassword,
+            DdnsField.Token    => v.HasToken,
+            DdnsField.ApiToken => v.HasApiToken,
+            _                  => false,
+        };
+
+    private string? Get(DdnsField field) => field switch
+    {
+        DdnsField.Username => _form.Username,
+        DdnsField.Password => _form.Password,
+        DdnsField.Token    => _form.Token,
+        DdnsField.ApiToken => _form.ApiToken,
+        DdnsField.ZoneId   => _form.ZoneId,
+        _                  => _form.RecordId,
+    };
+
+    private void Set(DdnsField field, string? value)
+    {
+        switch (field)
+        {
+            case DdnsField.Username: _form.Username = value ?? ""; break;
+            case DdnsField.Password: _form.Password = value; break;
+            case DdnsField.Token:    _form.Token    = value; break;
+            case DdnsField.ApiToken: _form.ApiToken = value; break;
+            case DdnsField.ZoneId:   _form.ZoneId   = value ?? ""; break;
+            default:                 _form.RecordId = value ?? ""; break;
+        }
+    }
+
+    // What the chosen provider still needs before it can be saved
+    private List<string> Missing()
+    {
+        if (Provider is not { } info) return [];
+        var missing = new List<string>();
+        if (string.IsNullOrWhiteSpace(_form.Hostname) && info.Kind != DdnsProviderKind.FreeDns) missing.Add(T("Hostname"));
+        foreach (var f in info.Fields.Where(f => !f.Optional && string.IsNullOrWhiteSpace(Get(f.Field)) && !(f.IsSecret && HasStored(f.Field))))
+            missing.Add(f.Label);
+        return missing;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        _lastResult = await DdnsUpdater.GetLastResultAsync();
+        await LoadSettingsAsync();
+    }
+
+    private async Task LoadSettingsAsync()
+    {
+        _view = await DdnsConfig.GetAsync();
+        var s = _view.Settings;
+        _form = new Form
+        {
+            Provider = s.Provider, Hostname = s.Hostname, IntervalMinutes = s.IntervalMinutes, Enabled = s.Enabled,
+            Username = s.Username, ZoneId = s.ZoneId, RecordId = s.RecordId,
+        };
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            // Empty secret fields mean "keep the stored value".
+            await DdnsConfig.SaveAsync(new Trion.Plugins.Sdk.Ddns.DdnsSettings(
+                _form.Provider, _form.Hostname, _form.IntervalMinutes, _form.Enabled,
+                _form.Username, _form.ZoneId, _form.RecordId,
+                Password: NullIfEmpty(_form.Password),
+                Token:    NullIfEmpty(_form.Token),
+                ApiToken: NullIfEmpty(_form.ApiToken)));
+            await LoadSettingsAsync();
+            Snackbar.Add(T("DDNS settings saved."), Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(T("Could not save: {0}", ex.Message), Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
+
+    private sealed class Form
+    {
+        public DdnsProviderKind Provider        { get; set; }
+        public string           Hostname        { get; set; } = "";
+        public int              IntervalMinutes { get; set; } = 15;
+        public bool             Enabled         { get; set; } = true;
+        public string           Username        { get; set; } = "";
+        public string           ZoneId          { get; set; } = "";
+        public string           RecordId        { get; set; } = "";
+        public string?          Password        { get; set; }
+        public string?          Token           { get; set; }
+        public string?          ApiToken        { get; set; }
+    }
+
+    private async Task ForceUpdateAsync()
+    {
+        _updating = true;
+        try
+        {
+            await DdnsUpdater.UpdateNowAsync();
+            _lastResult = await DdnsUpdater.GetLastResultAsync();
+            Snackbar.Add(T("DDNS update triggered."), Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(T("Update failed: {0}", ex.Message), Severity.Error);
+        }
+        finally
+        {
+            _updating = false;
+        }
+    }
+}

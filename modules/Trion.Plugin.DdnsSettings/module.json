@@ -1,0 +1,6 @@
+{
+  "slug": "ddns-settings",
+  "name": "DDNS Settings",
+  "description": "Keeps a host name on this machine's public address: 28 Dynamic DNS services (DuckDNS, No-IP, Cloudflare, Dynu, FreeDNS, Namecheap, Porkbun, Hetzner, deSEC, ...) and any dyndns2 service.",
+  "author": "Trion"
+}
