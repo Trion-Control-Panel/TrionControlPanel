@@ -1,0 +1,96 @@
+@inject IEmulatorDatabase Db
+@inject ISnackbar         Snackbar
+@inherits TrionComponentBase
+
+<MudGrid>
+    <MudItem xs="12" lg="4">
+        <SettingsCard Title="@T("Create account")" Icon="@Icons.Material.Filled.PersonAdd">
+            <MudTextField @bind-Value="_newUser" Label="@T("Username")" Variant="Variant.Outlined" MaxLength="16" Immediate="true" Class="mb-2" />
+            <MudTextField @bind-Value="_newPass" Label="@T("Password")" Variant="Variant.Outlined" InputType="InputType.Password" Immediate="true" Class="mb-2" />
+            <MudTextField @bind-Value="_newEmail" Label="@T("Email")" Variant="Variant.Outlined" MaxLength="64" Immediate="true" Class="mb-2" />
+            <MudSelect T="int" @bind-Value="_newExpansion" Label="@T("Expansion")" Variant="Variant.Outlined" Class="mb-3">
+                @for (var i = 0; i < Expansions.Length; i++)
+                {
+                    var value = i;
+                    <MudSelectItem Value="value">@Expansions[value]</MudSelectItem>
+                }
+            </MudSelect>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" StartIcon="@Icons.Material.Filled.PersonAdd"
+                       Disabled="@(_busy || Blank(_newUser, _newPass, _newEmail))" OnClick="CreateAsync">@T("Create")</MudButton>
+        </SettingsCard>
+    </MudItem>
+
+    <MudItem xs="12" lg="4">
+        <SettingsCard Title="@T("GM access")" Icon="@Icons.Material.Filled.AdminPanelSettings">
+            <MudTextField @bind-Value="_gmUser" Label="@T("Username")" Variant="Variant.Outlined" Immediate="true" Class="mb-2" />
+            <MudSelect T="int" @bind-Value="_gmLevel" Label="@T("Access level")" Variant="Variant.Outlined" Class="mb-3">
+                @for (var i = 0; i < AccessLevels.Length; i++)
+                {
+                    var value = i;
+                    <MudSelectItem Value="value">@value: @AccessLevels[value]</MudSelectItem>
+                }
+            </MudSelect>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" StartIcon="@Icons.Material.Filled.AdminPanelSettings"
+                       Disabled="@(_busy || Blank(_gmUser))" OnClick="SetGmAsync">@T("Set GM level")</MudButton>
+        </SettingsCard>
+    </MudItem>
+
+    <MudItem xs="12" lg="4">
+        <SettingsCard Title="@T("Change password")" Icon="@Icons.Material.Filled.Key">
+            <MudTextField @bind-Value="_pwUser" Label="@T("Username")" Variant="Variant.Outlined" Immediate="true" Class="mb-2" />
+            <MudTextField @bind-Value="_pwNew" Label="@T("New password")" Variant="Variant.Outlined" InputType="InputType.Password" Immediate="true" Class="mb-3" />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" StartIcon="@Icons.Material.Filled.Key"
+                       Disabled="@(_busy || Blank(_pwUser, _pwNew))" OnClick="ChangePasswordAsync">@T("Change password")</MudButton>
+        </SettingsCard>
+    </MudItem>
+</MudGrid>
+
+@code {
+    // Index = expansion id stored in the account table, matching Trion.Desktop.
+    private static readonly string[] Expansions =
+    [
+        "Classic", "The Burning Crusade", "Wrath of the Lich King", "Cataclysm", "Mists of Pandaria",
+        "Warlords of Draenor", "Legion", "Battle for Azeroth", "Shadowlands", "Dragonflight",
+    ];
+
+    // Not static: the names are in the language of whoever looks at the page
+    private string[] AccessLevels =>
+        [T("Player"), T("Basic Game Master"), T("Advanced Game Master"), T("Senior Game Master"), T("Admin")];
+
+    private string _newUser = "", _newPass = "", _newEmail = "";
+    private int    _newExpansion = 2;
+    private string _gmUser = "";
+    private int    _gmLevel;
+    private string _pwUser = "", _pwNew = "";
+    private bool   _busy;
+
+    private static bool Blank(params string[] values) => values.Any(string.IsNullOrWhiteSpace);
+
+    private async Task CreateAsync()
+    {
+        if (await ApplyAsync(() => Db.CreateAccountAsync(_newUser.Trim(), _newPass, _newEmail.Trim(), _newExpansion),
+                             T("Account '{0}' created.", _newUser.Trim())))
+            _newUser = _newPass = _newEmail = "";
+    }
+
+    private Task SetGmAsync() =>
+        ApplyAsync(() => Db.SetGmLevelAsync(_gmUser.Trim(), _gmLevel), T("GM level {0} set for '{1}'.", _gmLevel, _gmUser.Trim()));
+
+    private async Task ChangePasswordAsync()
+    {
+        if (await ApplyAsync(() => Db.ChangePasswordAsync(_pwUser.Trim(), _pwNew), T("Password changed for '{0}'.", _pwUser.Trim())))
+            _pwNew = "";
+    }
+
+    // Named ApplyAsync because the base class has a RunAsync of its own
+    private async Task<bool> ApplyAsync(Func<Task<DbResult>> op, string success)
+    {
+        _busy = true;
+        var result = await op();
+        _busy = false;
+
+        if (result.Ok) Snackbar.Add(success, Severity.Success);
+        else           Snackbar.Add(T("Error: {0}", result.Error), Severity.Error);
+        return result.Ok;
+    }
+}

@@ -1,0 +1,245 @@
+@inject IEmulatorDatabase Db
+@inject INetworkInfo      Network
+@inject ISnackbar         Snackbar
+@inject IDialogService    Dialogs
+@inherits TrionComponentBase
+
+<MudGrid>
+    <MudItem xs="12" md="5">
+        <SettingsCard Title="@T("Realmlist")" Icon="@Icons.Material.Filled.Public">
+            <Actions>
+                <MudIconButton Icon="@Icons.Material.Filled.Refresh" title="@T("Refresh")" Disabled="_busy" OnClick="LoadAsync" />
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add"
+                           Disabled="_busy" OnClick="NewRealm">@T("New")</MudButton>
+            </Actions>
+            <ChildContent>
+            @if (_loadError is not null)
+            {
+                <MudAlert Severity="Severity.Error">@_loadError</MudAlert>
+            }
+            else
+            {
+                <MudTable Items="_realms" Dense="true" Hover="true" T="RealmInfo"
+                          OnRowClick="@(e => { if (e.Item is { } r) Select(r); })" RowClassFunc="RowClass" Loading="_busy">
+                    <HeaderContent>
+                        <MudTh>@T("Id")</MudTh>
+                        <MudTh>@T("Name")</MudTh>
+                        <MudTh>@T("Address")</MudTh>
+                    </HeaderContent>
+                    <RowTemplate>
+                        <MudTd>@context.Id</MudTd>
+                        <MudTd>@context.Name</MudTd>
+                        <MudTd>@context.Address:@context.Port</MudTd>
+                    </RowTemplate>
+                    <NoRecordsContent>
+                        <EmptyState Compact="true" Icon="@Icons.Material.Filled.Public" Text="@T("No realms in the realmlist table.")" />
+                    </NoRecordsContent>
+                </MudTable>
+            }
+            </ChildContent>
+        </SettingsCard>
+    </MudItem>
+
+    <MudItem xs="12" md="7">
+        @if (_edit is not null)
+        {
+            <SettingsCard Title="@(_isNew ? T("New realm") : T("Realm #{0}", _edit.Id))" Icon="@Icons.Material.Filled.Edit">
+                <MudGrid Spacing="2">
+                    <MudItem xs="12">
+                        <MudTextField @bind-Value="_edit.Name" Label="@T("Name")" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" sm="8">
+                        <MudTextField @bind-Value="_edit.Address" Label="@T("Address")" Variant="Variant.Outlined"
+                                      HelperText="@T("IP or hostname players connect to")" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField @bind-Value="_edit.Port" Label="@T("Port")" Variant="Variant.Outlined" Min="1" Max="65535" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="_edit.LocalAddress" Label="@T("Local address")" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudTextField @bind-Value="_edit.LocalSubnetMask" Label="@T("Local subnet mask")" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudNumericField @bind-Value="_edit.GameBuild" Label="@T("Game build")" Variant="Variant.Outlined"
+                                         HelperText="12340 = 3.3.5a, 5875 = 1.12.1, 8606 = 2.4.3" />
+                    </MudItem>
+                </MudGrid>
+
+                <MudStack Row="true" Class="mt-3" Wrap="Wrap.Wrap">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+                               Disabled="_busy" OnClick="SaveAsync">@(_isNew ? T("Create") : T("Save"))</MudButton>
+                    @if (!_isNew)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
+                                   Disabled="_busy" OnClick="DeleteAsync">@T("Delete")</MudButton>
+                    }
+                </MudStack>
+
+                @if (!_isNew)
+                {
+                    <MudDivider Class="my-4" />
+                    <MudText Typo="Typo.subtitle1" Class="mb-2">@T("Quick address")</MudText>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+                        @T("Point this realm at the machine Trion runs on: the public IP for players on the internet, or a LAN address or domain for players on your network.")
+                    </MudText>
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" sm="6">
+                            <MudSelect T="string" @bind-Value="_localIp" Label="@T("Local IP")" Variant="Variant.Outlined"
+                                       Disabled="@(_localIps.Count == 0)">
+                                @foreach (var ip in _localIps)
+                                {
+                                    <MudSelectItem Value="ip">@ip</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudTextField @bind-Value="_domain" Label="@T("Domain (optional)")" Variant="Variant.Outlined"
+                                          HelperText="@T("Used instead of the local IP when set")" />
+                        </MudItem>
+                    </MudGrid>
+                    <MudStack Row="true" Class="mt-3" Wrap="Wrap.Wrap">
+                        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Public"
+                                   Disabled="@(_busy || string.IsNullOrEmpty(_publicIp))"
+                                   OnClick="@(() => SetAddressAsync(_publicIp!))">
+                            @(_publicIp is null ? T("Use public IP (detecting...)") : T("Use public IP ({0})", _publicIp))
+                        </MudButton>
+                        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Lan"
+                                   Disabled="@(_busy || string.IsNullOrWhiteSpace(LocalTarget))"
+                                   OnClick="@(() => SetAddressAsync(LocalTarget!))">
+                            @(string.IsNullOrWhiteSpace(LocalTarget) ? T("Use local address") : T("Use local address ({0})", LocalTarget))
+                        </MudButton>
+                    </MudStack>
+                }
+            </SettingsCard>
+        }
+        else
+        {
+            <EmptyState Icon="@Icons.Material.Filled.TouchApp" Text="@T("Select a realm to edit it, or create a new one.")" />
+        }
+    </MudItem>
+</MudGrid>
+
+@code {
+    private IReadOnlyList<RealmInfo> _realms = [];
+    private RealmForm? _edit;
+    private bool       _isNew;
+    private bool       _busy;
+    private string?    _loadError;
+
+    private IReadOnlyList<string> _localIps = [];
+    private string? _localIp;
+    private string? _domain;
+    private string? _publicIp;
+
+    private string? LocalTarget => !string.IsNullOrWhiteSpace(_domain) ? _domain.Trim() : _localIp;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _localIps = Network.GetLocalIpv4Addresses();
+        _localIp  = _localIps.FirstOrDefault();
+        var publicIpTask = Network.GetPublicIpv4Async();
+
+        await LoadAsync();
+        _publicIp = await publicIpTask;
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy      = true;
+        _loadError = null;
+        try
+        {
+            _realms = await Db.GetRealmsAsync();
+            if (_edit is { } current && !_isNew)
+                _edit = _realms.FirstOrDefault(r => r.Id == current.Id) is { } fresh ? RealmForm.From(fresh) : null;
+        }
+        catch (Exception ex)
+        {
+            _realms    = [];
+            _loadError = T("Could not read the realmlist: {0}", ex.Message);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Select(RealmInfo realm)
+    {
+        _edit  = RealmForm.From(realm);
+        _isNew = false;
+    }
+
+    private void NewRealm()
+    {
+        _edit  = new RealmForm { Name = "Trion Realm", Address = _localIp ?? "127.0.0.1", LocalAddress = "127.0.0.1" };
+        _isNew = true;
+    }
+
+    private string RowClass(RealmInfo realm, int _) =>
+        _edit is not null && !_isNew && realm.Id == _edit.Id ? "mud-selected-item" : "";
+
+    private async Task SaveAsync()
+    {
+        if (_edit is null) return;
+        await ApplyAsync(
+            () => _isNew ? Db.CreateRealmAsync(_edit.ToInfo()) : Db.SaveRealmAsync(_edit.ToInfo()),
+            _isNew ? T("Realm created.") : T("Realm saved."));
+        _isNew = false;
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_edit is null) return;
+        var confirmed = await Dialogs.ShowMessageBoxAsync(
+            T("Delete realm"), T("Delete realm '{0}' (#{1}) from the realmlist?", _edit.Name, _edit.Id),
+            yesText: T("Delete"), cancelText: T("Cancel"));
+        if (confirmed != true) return;
+
+        var id = _edit.Id;
+        _edit  = null;
+        await ApplyAsync(() => Db.DeleteRealmAsync(id), T("Realm deleted."));
+    }
+
+    private async Task SetAddressAsync(string address)
+    {
+        if (_edit is null) return;
+        var id = _edit.Id;
+        await ApplyAsync(() => Db.UpdateRealmAddressAsync(id, address), T("Realm address set to {0}.", address));
+    }
+
+    // Named ApplyAsync because the base class has a RunAsync of its own
+    private async Task ApplyAsync(Func<Task<DbResult>> op, string success)
+    {
+        _busy = true;
+        var result = await op();
+        _busy = false;
+
+        if (result.Ok) Snackbar.Add(success, Severity.Success);
+        else           Snackbar.Add(T("Error: {0}", result.Error), Severity.Error);
+
+        await LoadAsync();
+    }
+
+    private sealed class RealmForm
+    {
+        public int    Id              { get; set; }
+        public string Name            { get; set; } = "";
+        public string Address         { get; set; } = "";
+        public string LocalAddress    { get; set; } = "";
+        public string LocalSubnetMask { get; set; } = "255.255.255.0";
+        public int    Port            { get; set; } = 8085;
+        public int    GameBuild       { get; set; } = 12340;
+
+        public static RealmForm From(RealmInfo r) => new()
+        {
+            Id = r.Id, Name = r.Name, Address = r.Address, LocalAddress = r.LocalAddress,
+            LocalSubnetMask = r.LocalSubnetMask, Port = r.Port, GameBuild = r.GameBuild,
+        };
+
+        public RealmInfo ToInfo() => new(Id, Name.Trim(), Address.Trim(), LocalAddress.Trim(),
+            LocalSubnetMask.Trim(), Port, GameBuild);
+    }
+}

@@ -1,0 +1,113 @@
+@page "/database-editor"
+
+@inject IEmulatorDatabase Db
+@inject IGameServers      Servers
+@inject IPluginSettings   Settings
+@inject IServiceProvider  Services
+@inherits TrionComponentBase
+
+<PageTitle>@T("Database Editor") - Trion</PageTitle>
+
+<PageHeader Title="@T("Database Editor")" Helper="@T("Realms and accounts in your game server's auth database.")" />
+
+@if (_loading)
+{
+    <MudProgressLinear Color="Color.Primary" Indeterminate="true" Class="mb-4" />
+}
+else if (_servers.Count == 0)
+{
+    <EmptyState Icon="@Icons.Material.Filled.Storage"
+                Text="@T("Install a repack, add your own server or build one; the Database Editor then opens its auth database.")" />
+}
+else
+{
+    <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4" Wrap="Wrap.Wrap">
+        <MudSelect T="string" Value="_server" ValueChanged="ChooseAsync" Label="@T("Game server")" Variant="Variant.Outlined"
+                   Disabled="_busy">
+            @foreach (var g in _servers)
+            {
+                <MudSelectItem Value="@g.Slug">@g.Name</MudSelectItem>
+            }
+        </MudSelect>
+        @if (_connection is { } c)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                @T("{0}: database {1} on {2}:{3}", T(AuthSchemas.NameOf(c.Schema)), c.AuthDatabase, c.Host, c.Port)
+            </MudText>
+        }
+    </MudStack>
+
+    @if (_problem is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Class="mb-4">@_problem</MudAlert>
+    }
+    else if (_connection is not null)
+    {
+        <MudTabs @bind-ActivePanelIndex="_tab" Elevation="2" Rounded="true" TabPanelsClass="pa-4">
+            <MudTabPanel Text="@T("Realms")" Icon="@Icons.Material.Filled.Public">
+                <RealmsTab @key="_version" />
+            </MudTabPanel>
+            <MudTabPanel Text="@T("Accounts")" Icon="@Icons.Material.Filled.ManageAccounts">
+                <AccountsTab @key="_version" />
+            </MudTabPanel>
+        </MudTabs>
+    }
+}
+
+@code {
+    private const string ServerKey = "server";
+
+    private IReadOnlyList<GameServerInfo> _servers = [];
+    private string?             _server;
+    private GameAuthConnection? _connection;
+    private string?             _problem;
+    private bool                _loading = true;
+    private bool                _busy;
+    private int                 _tab;
+    private int                 _version;   // re-creates the tabs after the server changed
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _servers = await Servers.GetAsync(); } catch { _servers = []; }
+        var saved = await Settings.GetAsync<string>(ServerKey);
+        var pick  = _servers.FirstOrDefault(g => g.Slug == saved)?.Slug ?? _servers.FirstOrDefault()?.Slug;
+        if (pick is not null) await ChooseAsync(pick);
+        _loading = false;
+    }
+
+    /// <summary>
+    /// The connection comes from Database Access (the server's own login, found in its manifest or configuration, and
+    /// its emulator); it is handed to the host each time, so a changed password or database is followed.
+    /// </summary>
+    private async Task ChooseAsync(string? slug)
+    {
+        if (slug is null) return;
+        _server  = slug;
+        _busy    = true;
+        _problem = null;
+        try
+        {
+            var accounts = Services.GetService(typeof(IGameAccounts)) as IGameAccounts;
+            if (accounts is null)
+            {
+                _connection = null;
+                _problem    = T("The Database Access module finds the server's databases for the Database Editor: install it in Modules, then restart Trion.");
+                return;
+            }
+            var c = await accounts.GetAuthConnectionAsync(slug);
+            await Db.SaveSettingsAsync(new EmulatorDbSettings(c.Host, c.Port, c.User, c.Password, c.AuthDatabase, c.Schema));
+            await Settings.SetAsync(ServerKey, slug);
+            _connection = c;
+            _version++;
+        }
+        catch (Exception ex)
+        {
+            _connection = null;
+            _problem    = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
