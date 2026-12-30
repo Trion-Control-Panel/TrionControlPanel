@@ -1,0 +1,4 @@
+# C# sources keep LF on every system. Tests and handlers hold Linux texts (config files, fail2ban and
+# firewall output, shell scripts) as raw string literals; checked out with CRLF on Windows, those
+# texts would carry \r\n and no longer be what a Linux server gives.
+*.cs text eol=lf
