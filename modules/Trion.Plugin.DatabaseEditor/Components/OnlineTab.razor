@@ -72,8 +72,8 @@ else
                             <MudTh>@T("Race")</MudTh>
                             <MudTh>@T("Class")</MudTh>
                             <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Account">@T("Account")</MudTableSortLabel></MudTh>
-                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Map">@T("Map")</MudTableSortLabel></MudTh>
-                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.Zone">@T("Zone")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => GameNames.Map(p.Map)">@T("Map")</MudTableSortLabel></MudTh>
+                            <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => GameNames.Zone(p.Zone)">@T("Zone")</MudTableSortLabel></MudTh>
                             @if (_now.HasLatency)
                             {
                                 <MudTh><MudTableSortLabel T="OnlinePlayer" SortBy="p => p.LatencyMs ?? 0">@T("Latency")</MudTableSortLabel></MudTh>
@@ -85,8 +85,8 @@ else
                             <MudTd>@T(GameNames.Race(context.Race))</MudTd>
                             <MudTd>@T(GameNames.Class(context.Class))</MudTd>
                             <MudTd>@context.Account</MudTd>
-                            <MudTd>@context.Map</MudTd>
-                            <MudTd>@context.Zone</MudTd>
+                            <MudTd>@GameNames.Map(context.Map)</MudTd>
+                            <MudTd>@GameNames.Zone(context.Zone)</MudTd>
                             @if (_now.HasLatency)
                             {
                                 <MudTd><StatusBadge State="@LatencyState(context.LatencyMs)" Text="@T("{0} ms", context.LatencyMs ?? 0)" /></MudTd>
@@ -169,7 +169,7 @@ else
             _now.Players.Select(p => new[]
             {
                 p.Name, p.Level.ToString(), T(GameNames.Race(p.Race)), T(GameNames.Class(p.Class)), p.Account,
-                p.Map.ToString(), p.Zone.ToString(), p.LatencyMs?.ToString() ?? "",
+                GameNames.Map(p.Map), GameNames.Zone(p.Zone), p.LatencyMs?.ToString() ?? "",
             })));
     }
 
