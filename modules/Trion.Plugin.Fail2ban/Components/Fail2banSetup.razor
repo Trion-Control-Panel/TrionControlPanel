@@ -1,0 +1,110 @@
+@* Opens right after the module is installed (PluginSetup): installs fail2ban with the
+   recommended jails, or says what the server already has. *@
+@inherits TrionComponentBase
+
+@inject IFail2ban         Fail2ban
+@inject NavigationManager Nav
+
+<MudStack Spacing="3">
+@if (!Fail2ban.IsSupported)
+{
+    <MudAlert Severity="Severity.Info">@T("Trion manages fail2ban on Linux only.")</MudAlert>
+}
+else if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
+}
+else if (_state is null || Busy)
+{
+    <HelpText>@(Busy ? T("Installing fail2ban and switching the protection on…") : T("Looking for fail2ban on this server…"))</HelpText>
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_state.Installed)
+{
+    <MudText Typo="Typo.body2">
+        @Found(_state)
+        @(_state.Saved is null ? T("Check what Trion should protect on the Fail2ban page, then save.") : T("It protects SSH, this panel and more: see the Fail2ban page."))
+    </MudText>
+}
+else
+{
+    <HelpText>@T("fail2ban watches the login logs and bans an address at the firewall after a few wrong passwords. Trion installs it and switches on the protection for SSH, this panel and repeat offenders. Addresses from local networks are never banned.")</HelpText>
+    @if (_state.Other is { } other)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">@T("{0} already bans addresses on this server.", other)</MudAlert>
+    }
+}
+</MudStack>
+
+<MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2" Class="mt-5">
+    <MudButton Variant="Variant.Text" Disabled="Busy" OnClick="Close">@(_state is { Installed: false } && _error is null ? T("Later") : T("Close"))</MudButton>
+    @if (_state is { Installed: false } && Fail2ban.IsSupported)
+    {
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Disabled="Busy"
+                   OnClick="InstallAsync">@T("Install and protect")</MudButton>
+    }
+    else if (_state is not null && Fail2ban.IsSupported)
+    {
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Filled.ArrowForward" Disabled="Busy"
+                   OnClick="OpenPage">@T("Fail2ban page")</MudButton>
+    }
+</MudStack>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance? Dialog { get; set; }
+
+    private Fail2banState? _state;
+    private string?        _error;
+    private bool           _installed;
+
+    // What the server has, in whole sentences per count so each language can word them its own way
+    private string Found(Fail2banState s)
+    {
+        var name = s.Version is { } v ? $"fail2ban {v}" : "fail2ban";
+        var on   = s.Jails.Count(j => j.Enabled);
+        return (_installed ? T("Installed: {0}.", name) : T("This server already has {0}.", name))
+             + " " + (s.Running ? T("It is running.") : T("It is stopped."))
+             + " " + (on == 1 ? T("1 jail is on.") : T("{0} jails are on.", on));
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Fail2ban.IsSupported) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _state = await Fail2ban.GetStateAsync(Disposing);
+            _error = null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task InstallAsync()
+    {
+        Exception? failed = null;
+        await RunAsync(async () =>
+        {
+            await Fail2ban.InstallAsync(Disposing);
+            var state = await Fail2ban.GetStateAsync(Disposing);
+            await Fail2ban.ConfigureAsync(Fail2banPresets.Selection(state), new Fail2banSettings(), Disposing);
+            if (!(await Fail2ban.GetStateAsync(Disposing)).Running) await Fail2ban.StartAsync(Disposing);
+            _installed = true;
+        }, ex => failed = ex);
+        await LoadAsync();
+        if (failed is not null) _error = T("{0} failed: {1}", T("Install fail2ban"), failed.Message);
+    }
+
+    private void Close() => Dialog?.Close();
+
+    private void OpenPage()
+    {
+        Dialog?.Close();
+        Nav.NavigateTo("fail2ban");
+    }
+}

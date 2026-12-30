@@ -1,0 +1,7 @@
+{
+  "slug": "fail2ban",
+  "name": "Fail2ban",
+  "description": "Bans addresses that keep failing to log in: SSH, Trion's own sign-in, the website, and repeat offenders. Ban and unban by hand. Linux only.",
+  "author": "Trion",
+  "platforms": ["linux"]
+}

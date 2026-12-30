@@ -1,0 +1,16 @@
+@* Save and Undo under Protection and Settings: one save sends both. *@
+@inherits TrionComponentBase
+
+<MudStack Row="true" Spacing="2" Class="mt-4">
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save"
+               Disabled="@(Working || !Changed)" OnClick="Save">@T("Save")</MudButton>
+    <MudButton Variant="Variant.Text" Disabled="@(Working || !Changed)" OnClick="Reset">@T("Undo changes")</MudButton>
+</MudStack>
+
+@code {
+    // The page is saving or loading (not "Busy": that is the base class's own, for RunAsync)
+    [Parameter] public bool Working { get; set; }
+    [Parameter] public bool Changed { get; set; }
+    [Parameter] public EventCallback Save { get; set; }
+    [Parameter] public EventCallback Reset { get; set; }
+}

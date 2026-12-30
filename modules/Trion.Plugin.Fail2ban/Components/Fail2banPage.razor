@@ -1,0 +1,410 @@
+@page "/fail2ban"
+@* fail2ban: who is banned, which logins are protected, and how hard. Every change goes
+   through Trion Agent as root, into a jail file of Trion's own. *@
+@inherits TrionComponentBase
+
+@inject IFail2ban         Fail2ban
+@inject ISnackbar         Snackbar
+@inject IDialogService    Dialogs
+
+<PageTitle>Fail2ban - Trion</PageTitle>
+
+<PageHeader Title="Fail2ban" Helper="@T("Bans addresses that keep failing to log in, at the firewall. Trion sets fail2ban up through Trion Agent.")">
+    <Actions>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="@(Busy || _loading)" OnClick="LoadAsync">@T("Refresh")</MudButton>
+    </Actions>
+</PageHeader>
+
+@if (!Fail2ban.IsSupported)
+{
+    <MudAlert Severity="Severity.Info">@T("Trion manages fail2ban on Linux only.")</MudAlert>
+    return;
+}
+
+<CardStack>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
+}
+
+@if (_state is null)
+{
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+}
+else if (!_state.Installed)
+{
+    <SettingsCard Title="@T("Install fail2ban")" Icon="@Icons.Material.Filled.GppGood"
+                  Helper="@T("fail2ban watches the login logs and bans an address at the firewall after a few wrong passwords. Trion installs it from the distribution and switches on the protection for SSH, this panel and repeat offenders.")">
+        @if (_state.Other is { } other)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">@T("{0} already bans addresses on this server. Two of them work, but they ban the same addresses twice.", other)</MudAlert>
+        }
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Disabled="Busy" OnClick="InstallAsync">@T("Install and protect")</MudButton>
+    </SettingsCard>
+}
+else
+{
+    var s = _state;
+    <SettingsCard Title="@(s.Version is { } v ? $"fail2ban {v}" : "fail2ban")" Icon="@Icons.Material.Filled.GppGood" Helper="@StatusText(s)">
+        <Actions>
+            <StatusBadge State="@(s.Running ? StatusState.Up : StatusState.Neutral)" Text="@(s.Running ? T("Running") : T("Stopped"))" />
+            @if (s.Running)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt"
+                           Disabled="Busy" OnClick="RestartAsync">@T("Restart")</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.PowerSettingsNew"
+                           Disabled="Busy" OnClick="StopAsync">@T("Stop")</MudButton>
+            }
+            else
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PowerSettingsNew"
+                           Disabled="Busy" OnClick="StartAsync">@T("Start")</MudButton>
+            }
+        </Actions>
+    </SettingsCard>
+
+    @if (s.Saved is null)
+    {
+        <MudAlert Severity="Severity.Info">@T("Trion has not set up its protection yet: check what to protect under Protection, then save.")</MudAlert>
+    }
+    @if (s.Other is { } blocker)
+    {
+        <MudAlert Severity="Severity.Info">@T("{0} also bans addresses on this server.", blocker)</MudAlert>
+    }
+    @if (Busy)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Size="Size.Small" />
+    }
+
+    <RailPages Label="@T("Fail2ban pages")" Items="RailItems(s)" CurrentKey="@Tab" Href="@(k => $"fail2ban?tab={k}")">
+        @if (Tab == "banned")
+        {
+            var banned = s.Banned;
+            <HelpText>@T("Addresses banned right now, and by which jail. A ban ends by itself after the ban time; unban one to let it in at once.")</HelpText>
+            <div class="mt-4">
+                @if (banned.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.GppGood" Text="@(s.Running ? T("Nobody is banned.") : T("fail2ban is stopped: nobody is banned."))" Compact="true" />
+                }
+                else
+                {
+                    <MudSimpleTable Dense="true" Hover="true">
+                        <thead>
+                            <tr><th>@T("Address")</th><th>@T("Banned by")</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var (address, jails) in banned)
+                            {
+                                <tr>
+                                    <td><code>@address</code></td>
+                                    <td>
+                                        <MudStack Row="true" Spacing="1" Wrap="Wrap.Wrap">
+                                            @foreach (var j in jails)
+                                            {
+                                                <StatusBadge State="StatusState.Down" Text="@JailName(j)" />
+                                            }
+                                        </MudStack>
+                                    </td>
+                                    <td align="right">
+                                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.LockOpen"
+                                                   Disabled="Busy" OnClick="@(() => UnbanAsync(address))">@T("Unban")</MudButton>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+
+                <MudText Typo="Typo.subtitle2" Class="mt-6 mb-1">@T("Ban an address")</MudText>
+                <HelpText>@T("On every TCP port, until you unban it.")</HelpText>
+                <MudGrid Spacing="2" Class="mt-1">
+                    <MudItem xs="12" sm="8" md="6">
+                        <MudTextField @bind-Value="_ban" Label="@T("Address")" Placeholder="203.0.113.7" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" />
+                    </MudItem>
+                </MudGrid>
+                <MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Block" Class="mt-3"
+                           Disabled="@(Busy || !s.Running || s.Saved is null || string.IsNullOrWhiteSpace(_ban))" OnClick="BanAsync">@T("Ban")</MudButton>
+                @if (!s.Running || s.Saved is null)
+                {
+                    <HelpText>@(!s.Running ? T("Start fail2ban to ban an address.") : T("Save the protection first: bans by hand go into Trion's own jail."))</HelpText>
+                }
+            </div>
+        }
+        else if (Tab == "protection")
+        {
+            <HelpText>@T("What fail2ban watches. An address that fails too often (see Settings) is banned from that service's ports. The WoW authserver bans wrong passwords itself (WrongPass in authserver.conf).")</HelpText>
+            <div class="mt-4">
+                <MudSimpleTable Dense="true" Hover="true">
+                    <thead>
+                        <tr><th>@T("What")</th><th>@T("For")</th><th>@T("Banned")</th><th>@T("On")</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in Fail2banPresets.All)
+                        {
+                            var available = s.Available.Contains(p.Jail);
+                            var jail      = s.Jails.FirstOrDefault(j => j.Name == p.Jail);
+                            // The scanners mode belongs to the SSH jail
+                            var needsSsh  = p.Jail == Fail2banJails.SshScanners && !_selected.Contains(Fail2banJails.Ssh);
+                            <tr>
+                                <td>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                        <MudIcon Icon="@p.Icon" Size="Size.Small" Color="@(jail?.Running == true ? Color.Success : Color.Default)" />
+                                        <b>@T(p.Name)</b>
+                                    </MudStack>
+                                </td>
+                                <td>
+                                    <MudText Typo="Typo.body2" Color="Color.Secondary">@(available ? T(p.Text) : NotHere(p.Jail))</MudText>
+                                </td>
+                                <td>@(jail?.Running == true ? jail.CurrentlyBanned.ToString() : "")</td>
+                                <td>
+                                    <MudSwitch T="bool" Value="@(available && _selected.Contains(p.Jail))" ValueChanged="@(on => Toggle(p.Jail, on))"
+                                               Color="Color.Primary" Disabled="@(Busy || !available || needsSsh)" />
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+                <SaveBar Working="Busy" Changed="Changed(s)" Save="SaveAsync" Reset="Reset" />
+            </div>
+        }
+        else if (Tab == "settings")
+        {
+            <HelpText>@T("How hard Trion's jails are. Repeat offenders keeps its own: a week's ban for five bans in a day.")</HelpText>
+            <div class="mt-4">
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField T="int" @bind-Value="_maxRetry" Label="@T("Wrong tries")" Min="1" Max="100" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                         HelperText="@T("Before an address is banned")" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField T="int" @bind-Value="_findTime" Label="@T("Within (minutes)")" Min="1" Max="10080" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField T="int" @bind-Value="_banTime" Label="@T("Ban for (minutes)")" Min="1" Max="525600" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12">
+                        <MudSwitch T="bool" @bind-Value="_trustLocal" Color="Color.Primary" Label="@T("Never ban addresses from local networks (10.x, 172.16-31.x, 192.168.x)")" />
+                        <HelpText>@T("Keep this on when people reach Trion through your router or a proxy: they all come from one local address, and a ban would lock everyone out.")</HelpText>
+                    </MudItem>
+                    <MudItem xs="12" md="8">
+                        <MudTextField @bind-Value="_ignore" Label="@T("Never ban these either")" Placeholder="@T("One address or network per line: 203.0.113.7 or 198.51.100.0/24")"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" Lines="4" />
+                    </MudItem>
+                </MudGrid>
+                <SaveBar Working="Busy" Changed="Changed(s)" Save="SaveAsync" Reset="Reset" />
+            </div>
+        }
+        else if (Tab == "jails")
+        {
+            <HelpText>@T("Every jail fail2ban has, also those set up by hand outside Trion.")</HelpText>
+            <div class="mt-4">
+                @if (s.Jails.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.Rule" Text="@T("No jail is switched on.")" Compact="true" />
+                }
+                else
+                {
+                    <MudSimpleTable Dense="true" Hover="true">
+                        <thead>
+                            <tr><th>@T("Jail")</th><th>@T("State")</th><th>@T("Failed now")</th><th>@T("Banned now")</th><th>@T("Banned in all")</th><th>@T("Ban time")</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var j in s.Jails)
+                            {
+                                <tr>
+                                    <td>
+                                        <b>@JailName(j.Name)</b>
+                                        @if (Fail2banPresets.For(j.Name) is not null || j.Name == Fail2banJails.Manual)
+                                        {
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-2">@j.Name</MudText>
+                                        }
+                                    </td>
+                                    <td>
+                                        <StatusBadge State="@(j.Running ? StatusState.Up : StatusState.Neutral)"
+                                                     Text="@(j.Running ? T("Running") : j.Enabled ? T("Waiting for fail2ban") : T("Off"))" />
+                                    </td>
+                                    <td>@(j.Running ? j.CurrentlyFailed.ToString() : "")</td>
+                                    <td>@(j.Running ? j.CurrentlyBanned.ToString() : "")</td>
+                                    <td>@(j.Running ? j.TotalBanned.ToString() : "")</td>
+                                    <td>@Fail2banPresets.Time(j.BanTime, T)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            </div>
+        }
+    </RailPages>
+}
+
+</CardStack>
+
+@code {
+    private Fail2banState? _state;
+    private string?        _error;
+    private bool           _loading;
+
+    // The open sub-page (?tab=), like Settings; Banned when none is given
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+    private string Tab => TabQuery is "protection" or "settings" or "jails" ? TabQuery : "banned";
+
+    private IReadOnlyList<RailPages.Page> RailItems(Fail2banState s) =>
+    [
+        new("banned",     T("Banned ({0})", s.Banned.Count), Icons.Material.Filled.Block,    Crumb: "fail2ban"),
+        new("protection", T("Protection"),                 Icons.Material.Filled.GppGood,  Crumb: "fail2ban"),
+        new("settings",   T("Settings"),                   Icons.Material.Filled.Tune,     Crumb: "fail2ban"),
+        new("jails",      T("Jails ({0})", s.Jails.Count),   Icons.Material.Filled.Rule,     Crumb: "fail2ban"),
+    ];
+
+    // What a save sends: the jails switched on and the settings, as edited on the page
+    private HashSet<string> _selected = [];
+    private int     _banTime  = 60;
+    private int     _findTime = 10;
+    private int     _maxRetry = 5;
+    private bool    _trustLocal = true;
+    private string? _ignore;
+    private string? _ban;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Fail2ban.IsSupported) return;
+        await LoadAsync();
+        Reset();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _state = await Fail2ban.GetStateAsync(Disposing);
+            _error = null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    /// <summary>The page's values back to what fail2ban has: Trion's last save, else the recommended ones.</summary>
+    private void Reset()
+    {
+        if (_state is null) return;
+        _selected = Fail2banPresets.Selection(_state);
+        var saved = _state.Saved ?? new Fail2banSettings();
+        (_banTime, _findTime, _maxRetry, _trustLocal) = (saved.BanTimeMinutes, saved.FindTimeMinutes, saved.MaxRetry, saved.TrustLocal);
+        _ignore = string.Join('\n', saved.IgnoreIps ?? []);
+    }
+
+    private Fail2banSettings Edited() => new(_banTime, _findTime, _maxRetry, _trustLocal, IgnoreList());
+
+    private IReadOnlyList<string> IgnoreList() =>
+        [.. (_ignore ?? "").Split(['\n', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
+
+    /// <summary>Unsaved changes, or nothing saved yet.</summary>
+    private bool Changed(Fail2banState s)
+    {
+        if (s.Saved is not { } saved) return true;
+        return !_selected.SetEquals(s.SavedJails)
+            || (saved.BanTimeMinutes, saved.FindTimeMinutes, saved.MaxRetry, saved.TrustLocal) != (_banTime, _findTime, _maxRetry, _trustLocal)
+            || !(saved.IgnoreIps ?? []).SequenceEqual(IgnoreList());
+    }
+
+    private void Toggle(string jail, bool on)
+    {
+        if (on) _selected.Add(jail); else _selected.Remove(jail);
+        if (jail == Fail2banJails.Ssh && !on) _selected.Remove(Fail2banJails.SshScanners);
+    }
+
+    // Trion's jails by the name the page gives them; a jail set up by hand keeps fail2ban's name
+    private string JailName(string jail) =>
+        jail == Fail2banJails.Manual ? T("Banned by hand") : Fail2banPresets.For(jail) is { } preset ? T(preset.Name) : jail;
+
+    private string NotHere(string jail) => jail switch
+    {
+        Fail2banJails.Ssh or Fail2banJails.SshScanners => T("sshd is not installed."),
+        Fail2banJails.MySql                           => T("MySQL is not installed (or writes no error log)."),
+        _                                             => T("nginx is not installed."),
+    };
+
+    // Whole sentences per count, so each language can word one and many its own way
+    private string StatusText(Fail2banState s)
+    {
+        if (!s.Running) return T("Stopped: nobody is banned until it runs.");
+        var running = s.Jails.Count(j => j.Running);
+        var banned  = s.Banned.Count;
+        return (running == 1 ? T("Running: 1 jail is watching.") : T("Running: {0} jails are watching.", running))
+             + " "
+             + (banned == 0 ? T("Nobody is banned now.") : banned == 1 ? T("1 address is banned now.") : T("{0} addresses are banned now.", banned));
+    }
+
+    private async Task InstallAsync()
+    {
+        if (await Run(T("Install fail2ban"), async ct =>
+            {
+                await Fail2ban.InstallAsync(ct);
+                await Fail2ban.ConfigureAsync(Fail2banPresets.Selection(await Fail2ban.GetStateAsync(ct)), new Fail2banSettings(), ct);
+                if (!(await Fail2ban.GetStateAsync(ct)).Running) await Fail2ban.StartAsync(ct);
+            }, T("fail2ban is installed and protecting this server.")))
+            Reset();
+    }
+
+    private Task StartAsync()   => Run(T("Start"), Fail2ban.StartAsync, T("fail2ban is running."));
+    private Task RestartAsync() => Run(T("Restart"), Fail2ban.RestartAsync, T("fail2ban restarted."));
+
+    private async Task StopAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Stop fail2ban"),
+                T("Every ban is lifted and nothing is banned until it runs again."),
+                yesText: T("Stop"), cancelText: T("Cancel")) == true)
+            await Run(T("Stop"), Fail2ban.StopAsync, T("fail2ban is stopped."));
+    }
+
+    private async Task SaveAsync()
+    {
+        string? note = null;
+        if (await Run(T("Save"), async ct => note = await Fail2ban.ConfigureAsync(_selected, Edited(), ct),
+                _state?.Running == true ? T("Saved: fail2ban uses it now.") : T("Saved: it takes effect when fail2ban starts.")))
+        {
+            Reset();
+            // Saved, but a jail needs something Trion could not set up
+            if (note is not null) Snackbar.Add(note, Severity.Warning, o => o.RequireInteraction = true);
+        }
+    }
+
+    private async Task BanAsync()
+    {
+        var address = _ban!.Trim();
+        if (await Dialogs.ShowMessageBoxAsync(T("Ban an address"), T("Ban {0} on every TCP port until you unban it?", address),
+                yesText: T("Ban"), cancelText: T("Cancel")) != true)
+            return;
+        if (await Run(T("Ban {0}", address), ct => Fail2ban.BanAsync(address, ct), T("{0} is banned.", address)))
+            _ban = null;
+    }
+
+    private Task UnbanAsync(string address) =>
+        Run(T("Unban {0}", address), ct => Fail2ban.UnbanAsync(address, null, ct), T("{0} is unbanned.", address));
+
+    private async Task<bool> Run(string action, Func<CancellationToken, Task> op, string? done = null)
+    {
+        // The page reads fail2ban again before it says "done", so what it says and shows agree
+        Exception? error = null;
+        var ok = await RunAsync(async () => { await op(Disposing); await LoadAsync(); }, ex => error = ex);
+        if (error is not null)
+        {
+            await LoadAsync();
+            Snackbar.Add(T("{0} failed: {1}", action, error.Message), Severity.Error);
+        }
+        else if (ok) Snackbar.Add(done ?? T("{0}: done.", action), Severity.Success);
+        return ok;
+    }
+}
