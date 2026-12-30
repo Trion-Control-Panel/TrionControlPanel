@@ -26,7 +26,8 @@ public interface IGameServers
 
     /// <summary>
     /// Trion's own MySQL login. For the Database Access module, when a server's own login (from its manifest or
-    /// configuration) is missing or refused. Never show it, never store it.
+    /// configuration) is missing or refused, and for the Backup module, which reads every database with it. Never
+    /// show it, never store it.
     /// </summary>
     Task<LocalMySqlLogin> GetMySqlAdminAsync(CancellationToken ct = default);
 }

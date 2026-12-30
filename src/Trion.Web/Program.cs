@@ -414,6 +414,7 @@ builder.Services.AddMudServices(config =>
 builder.Services.AddScoped<IThemeState, Trion.Web.Services.PluginThemeStateAdapter>();
 builder.Services.AddSingleton<Trion.Plugins.Sdk.Notifications.IPushNotifier, Trion.Web.Services.PluginPushNotifierAdapter>();
 builder.Services.AddSingleton<Trion.Plugins.Sdk.Settings.IPluginSettings, Trion.Web.Services.PluginSettingsAdapter>();
+builder.Services.AddSingleton<Trion.Plugins.Sdk.Settings.IPluginSecrets, Trion.Web.Services.PluginSecretsAdapter>();   // SDK 2.14
 // Module background tasks (PluginBackgroundTask): started with their module, stopped with it
 builder.Services.AddSingleton<Trion.Web.Services.ModuleTaskRunner>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<Trion.Web.Services.ModuleTaskRunner>());
