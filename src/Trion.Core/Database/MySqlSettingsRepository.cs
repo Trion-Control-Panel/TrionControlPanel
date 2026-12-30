@@ -29,9 +29,12 @@ public sealed class MySqlSettingsRepository : ISettingsRepository
         return JsonSerializer.Deserialize<T>(json);
     }
 
-    public async Task SetAsync<T>(string key, T value, CancellationToken ct = default)
+    public Task SetAsync<T>(string key, T value, CancellationToken ct = default) =>
+        SetRawAsync(key, JsonSerializer.Serialize(value), ct);
+
+    /// <summary>Stores a value that is already JSON (copying settings over from SQLite).</summary>
+    public async Task SetRawAsync(string key, string json, CancellationToken ct = default)
     {
-        var json = JsonSerializer.Serialize(value);
         await using var db = new MySqlConnection(_connectionString);
         await db.ExecuteAsync("""
             INSERT INTO settings (`key`, `value`, updated_at)

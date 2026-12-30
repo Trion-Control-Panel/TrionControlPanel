@@ -13,13 +13,15 @@ public static class PluginVerifier
     // The corresponding private key is stored at PLUGIN_SIGNING_KEY_PATH on the Phoenix server.
     private const string PublicKeyPem = """
         -----BEGIN PUBLIC KEY-----
-        MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA7lT1KhRnNvb5nAWbwmbk
-        foUXub4oClIoK8iEEHCJegQmIiIBdGzoCSDCTIERlywHbXs5Qw4GAL1YVQPfodTQ
-        HpApZ12XifBHoJTK60y7vK038H9ztUmvl5Ln9NRHJ0J84gnpK8OexOzAzE1PeiHK
-        LtVlzWoFaJS5JE07LQfJmg3jhFm2Crge55Qa+BHx2taniTpiqclVaFd67Dzoqexy
-        rPxvuWN+AwOwcyJOvG2ZFg/ZHlY7RONvfbgivX8IpuRbwYn/1WTAQRBTjt8b7rLq
-        NB5y6iJ829b+Lm+pviR7w5abllNw+M+CqOz5T79pD955iRkLVioC/wCTMKdcLFcb
-        MwIDAQAB
+        MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0xh9OhOXGtSAylZCvA1f
+        IYGsgYaYsP0uMh0Enbyl/iFL2SI4ho8x3EZdJGnSqIXGjlGyUk+bXufMGasOwX5H
+        pJ0hscRtiiG+0L5oM9ChxyShklA2o/j6iuImAELWI4gzGISQsUXEhcfYZZRkf3VG
+        wuOTw/P7dhZkgog4M/8B75MAYoifan7z2JXFsk9v+rZk14nUdLrLrYC6x/SOxZto
+        hRKY8N2oHs+pLImBYYTxaGP+/2NBlluQz6dlT792jTlbb15REgwImfGiOUcoxvZw
+        Wu3Uw5UBiH1feSymIcnoUIEplWDK5CV79Q6ZxgU5eJ9GgsKn+d5Qwf4enAG8CmKD
+        O+be8CqMUlcANHBJUQZxdSV2FzF/bBEGYZFgAPX5hyqQ2IvalALI/Zp3ZW4++Bc0
+        5mjXKyJKgWMaBEtultTHNdiVnjQs2vHH37oRC2lNr4ClRePWOq+T3+PmAQyuy109
+        9cbvqwLEtm1dir5qeInSSGQ6sOHTJxDmWbbela9lEYndAgMBAAE=
         -----END PUBLIC KEY-----
         """;
 

@@ -47,6 +47,14 @@ public sealed class SettingsRepository : ISettingsRepository
             });
     }
 
+    /// <summary>Every setting as stored (key → JSON), for moving them to MySQL.</summary>
+    public async Task<IReadOnlyList<(string Key, string Json)>> GetAllRawAsync(CancellationToken ct = default)
+    {
+        await using var db = new SqliteConnection(_connectionString);
+        var rows = await db.QueryAsync<(string Key, string Value)>("SELECT key AS Key, value AS Value FROM settings");
+        return [.. rows.Select(r => (r.Key, r.Value))];
+    }
+
     public async Task DeleteAsync(string key, CancellationToken ct = default)
     {
         await using var db = new SqliteConnection(_connectionString);

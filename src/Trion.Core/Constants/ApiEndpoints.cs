@@ -1,117 +1,54 @@
 namespace Trion.Core.Constants;
 
 /// <summary>
-/// All Trion / Flying-Phoenix API route paths and URL builders.
-/// Paths are relative to <see cref="ExternalLinks.ApiDefaultHost"/>.
-/// Edit here when backend routes change -- nothing else needs updating.
-///
-/// API keys are sent via the X-API-Key request header, NOT in query strings.
+/// Phoenix's API v1 (the calls Trion makes are listed in docs/SETUP.md). Paths are relative to <see cref="PhoenixBackend.Host"/>.
+/// Every call carries X-API-Key (PhoenixIdentityService.AddKeyAsync), never in the address; only the guest key
+/// itself is fetched without one.
 /// </summary>
 public static class ApiEndpoints
 {
-    // -- Route paths (relative) ------------------------------------------------
+    private const string V1 = "/api/v1";
 
-    // Account
-    public const string AccountLogin      = "/Trion/account/login";
-    public const string AccountVerify2fa  = "/Trion/account/verify-2fa";
-    public const string AccountProfile    = "/Trion/account/profile";
-    public const string GuestKey       = "/Trion/guest-key";
-    public const string ValidateKey    = "/Trion/validate-key";
-
-    // Health / Network
-    public const string Ping           = "/Trion/Ping";
-    public const string GetExternalIp  = "/Trion/GetExternalIPv4";
-
-    // Packages / Versions
-    public const string Packages       = "/Trion/packages";
-    public const string PackageCatalog = "/Trion/catalog";
-    public const string GetFileVersion = "/Trion/GetFileVersion";
-    public const string Versions       = "/Trion/versions";
-    public const string Update         = "/Trion/update";
-    public const string DesktopUpdate  = "/Trion/desktop/update";
-
-    // Install / Repair / Manifest  -- append /{emulator} when building URLs
-    public const string InstallBase    = "/Trion/install";
-    public const string RepairBase     = "/Trion/repair";
-    public const string ManifestBase   = "/Trion/manifest";
-
-    // Download / Repair (legacy WPF contract)
-    public const string DownloadFile   = "/Trion/DownloadFile";
-    public const string DownloadSpeedTest = "/Trion/DownloadSpeedTest";
-    public const string RepairSpp      = "/Trion/RepairSPP";
+    // Keys and the account
+    public const string GuestKey        = V1 + "/keys/guest";
+    public const string AccountLogin    = V1 + "/auth/login";
+    public const string AccountTwoFactor = V1 + "/auth/two-factor";
+    public const string CurrentKey      = V1 + "/keys/current";
+    public const string Me              = V1 + "/me";
 
     // Content
-    public const string News           = "/Trion/news";
-    public const string Updates        = "/Trion/updates";
-    public const string Downloads      = "/Trion/downloads";
-    public const string Supporters     = "/Trion/supporters";
-    public const string DonationGoal   = "/Trion/donation-goal";
+    public const string News         = V1 + "/news";
+    public const string Supporters   = V1 + "/supporters";
+    public const string SiteAds      = V1 + "/site-ads";
+    public const string DonationGoal = V1 + "/donation-goal";
+    public const string BugReports   = V1 + "/bug-reports";
+    public const string Heartbeat    = V1 + "/heartbeat";
+    public const string Ip           = V1 + "/ip";
 
-    // Repack builder
-    public const string RepackCatalog  = "/Trion/repack/catalog";
-    public const string RepackRequest  = "/Trion/repack/request";
-    public const string RepackMyBuilds = "/Trion/repack/my-builds";
-    public static string RepackStatus(string id) => $"/Trion/repack/status/{Uri.EscapeDataString(id)}";
+    // Module store
+    public const string Modules = V1 + "/modules";
+    public static string ModuleDownload(string slug) => $"{Modules}/{Uri.EscapeDataString(slug)}/download";
 
-    // Changelogs + versions
-    public const string Changelogs          = "/Trion/changelogs";
-    public const string RepackVersions      = "/Trion/repack/versions";
-    public const string RepackChangelogBase = "/Trion/repack/changelog";
-    public static string RepackChangelogUrl(string baseUrl, string slug) =>
-        $"{baseUrl}{RepackChangelogBase}/{Uri.EscapeDataString(slug)}";
-    public static string ChangelogsUrl(string baseUrl)      => $"{baseUrl}{Changelogs}";
-    public static string RepackVersionsUrl(string baseUrl)  => $"{baseUrl}{RepackVersions}";
+    // Trion's own releases: ?channel=stable|beta&os=windows|linux|windows-setup
+    public const string TrionUpdate = V1 + "/trion/update";
 
-    // Telemetry
-    public const string Telemetry      = "/Trion/telemetry";
-    public const string DevicePing     = "/api/ping";
-    public const string BugReport      = "/api/bugreports";
+    // Repacks
+    public const string Repacks             = V1 + "/repacks";
+    public const string LinuxBuilderCatalog = V1 + "/linux-builder/catalog";
+    public const string CustomRepacks       = V1 + "/custom-repacks";
+    public static string RepackVersions(string slug)  => $"{Repacks}/{Uri.EscapeDataString(slug)}/versions";
+    public static string RepackChangelog(string slug) => $"{Repacks}/{Uri.EscapeDataString(slug)}/changelog";
+    public static string RepackFiles(string slug)     => $"{Repacks}/{Uri.EscapeDataString(slug)}/files";
+    public static string RepackDownload(string slug)  => $"{Repacks}/{Uri.EscapeDataString(slug)}/download";
 
-    // -- URL builders (accept the resolved base URL) ---------------------------
+    // -- Full addresses -------------------------------------------------------------------------------------------
 
-    public static string PingUrl(string baseUrl)              => $"{baseUrl}{Ping}";
-    public static string GetExternalIpv4Url(string baseUrl)   => $"{baseUrl}{GetExternalIp}";
-    public static string AccountLoginUrl(string baseUrl)       => $"{baseUrl}{AccountLogin}";
-    public static string AccountVerify2faUrl(string baseUrl)  => $"{baseUrl}{AccountVerify2fa}";
-    public static string AccountProfileUrl(string baseUrl)    => $"{baseUrl}{AccountProfile}";
-    public static string GuestKeyUrl(string baseUrl)          => $"{baseUrl}{GuestKey}";
-    public static string ValidateKeyUrl(string baseUrl)       => $"{baseUrl}{ValidateKey}";
-    public static string PackagesUrl(string baseUrl)          => $"{baseUrl}{Packages}";
-    public static string PackageCatalogUrl(string baseUrl)    => $"{baseUrl}{PackageCatalog}";
-    public static string GetFileVersionUrl(string baseUrl)    => $"{baseUrl}{GetFileVersion}";
-    public static string VersionsUrl(string baseUrl)          => $"{baseUrl}{Versions}";
-    public static string UpdateUrl(string baseUrl)            => $"{baseUrl}{Update}";
-    public static string DesktopUpdateUrl(string baseUrl)    => $"{baseUrl}{DesktopUpdate}";
-    public static string InstallUrl(string baseUrl, string emulator) =>
-        $"{baseUrl}{InstallBase}/{Uri.EscapeDataString(emulator)}";
-    public static string RepairUrl(string baseUrl, string emulator) =>
-        $"{baseUrl}{RepairBase}/{Uri.EscapeDataString(emulator)}";
-    public static string ManifestUrl(string baseUrl, string emulator) =>
-        $"{baseUrl}{ManifestBase}/{Uri.EscapeDataString(emulator)}";
-    public static string DownloadFileUrl(string baseUrl, string emulator) =>
-        $"{baseUrl}{DownloadFile}?emulator={Uri.EscapeDataString(emulator)}";
-    public static string DownloadSingleFileUrl(string baseUrl) => $"{baseUrl}{DownloadFile}";
-    public static string DownloadSpeedTestUrl(string baseUrl, int sizeInMb = 100) =>
-        $"{baseUrl}{DownloadSpeedTest}?sizeInMB={sizeInMb}";
-    public static string RepairSppUrl(string baseUrl)          => $"{baseUrl}{RepairSpp}";
-    public static string NewsUrl(string baseUrl)               => $"{baseUrl}{News}";
-    public static string UpdatesUrl(string baseUrl)            => $"{baseUrl}{Updates}";
-    public static string DownloadsUrl(string baseUrl)          => $"{baseUrl}{Downloads}";
-    public static string SupportersUrl(string baseUrl)         => $"{baseUrl}{Supporters}";
-    public static string DonationGoalUrl(string baseUrl)       => $"{baseUrl}{DonationGoal}";
-    public static string RepackCatalogUrl(string baseUrl)       => $"{baseUrl}{RepackCatalog}";
-    public static string RepackRequestUrl(string baseUrl)      => $"{baseUrl}{RepackRequest}";
-    public static string RepackMyBuildsUrl(string baseUrl)     => $"{baseUrl}{RepackMyBuilds}";
-    public static string RepackStatusUrl(string baseUrl, string id) =>
-        $"{baseUrl}{RepackStatus(id)}";
-    public static string TelemetryUrl(string baseUrl)          => $"{baseUrl}{Telemetry}";
-    public static string BugReportUrl(string baseUrl)          => $"{baseUrl}{BugReport}";
+    public static string Url(string baseUrl, string path) => baseUrl.TrimEnd('/') + path;
 
-    /// <summary>MySQL package download URL.</summary>
-    public static string MySqlDownloadUrl(string baseUrl) =>
-        $"{baseUrl}{DownloadFile}?emulator=mysql";
+    public static string WebUpdateUrl(string baseUrl, string channel, string os) =>
+        $"{Url(baseUrl, TrionUpdate)}?channel={Uri.EscapeDataString(channel)}&os={Uri.EscapeDataString(os)}";
 
-    /// <summary>Web server package download URL (POST, supporter required).</summary>
-    public static string WebServerDownloadUrl(string baseUrl) =>
-        $"{baseUrl}{DownloadFile}";
+    /// <summary>The website's page for one build's changelog.</summary>
+    public static string ChangelogPageUrl(string baseUrl, string slug, string version) =>
+        $"{baseUrl.TrimEnd('/')}/changelog/{Uri.EscapeDataString(slug)}/{Uri.EscapeDataString(version)}";
 }

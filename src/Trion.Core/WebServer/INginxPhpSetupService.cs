@@ -75,6 +75,9 @@ public interface INginxPhpSetupService
     /// </summary>
     void GenerateSelfSignedCert();
 
+    /// <summary>Rewrites php.ini from the current settings (no-op until PHP is installed).</summary>
+    void RegeneratePhpIni() { }
+
     // -- Lifecycle -------------------------------------------------------------
 
     /// <summary>Starts nginx and php-cgi. No-op if already running.</summary>
@@ -82,6 +85,12 @@ public interface INginxPhpSetupService
 
     /// <summary>Gracefully stops nginx and kills php-cgi. No-op if not running.</summary>
     Task StopAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Called once when Trion starts: a web server that kept running while Trion was restarted is taken back,
+    /// so it is known again. Nothing to do on Linux, where the system keeps the services.
+    /// </summary>
+    Task RecoverAsync(CancellationToken ct = default) => Task.CompletedTask;
 
     /// <summary>Regenerates config and restarts both processes.</summary>
     Task RepairAsync(CancellationToken ct = default);

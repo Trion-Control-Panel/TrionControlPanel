@@ -1,29 +1,46 @@
-using System.Net.Http.Headers;
-using System.Text;
-using System.Text.Json;
+using System.Net;
+using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Trion.Core.Abstractions.Services;
 using Trion.Core.Abstractions.Settings;
 using Trion.Core.Logging;
 
 namespace Trion.Core.Services.Ddns;
 
+/// <summary>
+/// Keeps the DDNS host name on this machine's public IPv4 address through <see cref="DdnsProviderClient"/>. While
+/// the address, provider and host name are what was last sent, the provider is asked again only once a day: Dyn,
+/// No-IP and others block host names that send the same address too often. "Update now" always sends.
+/// </summary>
 public sealed class DdnsUpdater : IDdnsUpdater
 {
     private const string LastResultKey = "ddns:last_result";
+    private const string LastSentKey   = "ddns:last_sent";
+    private const string IonosKey      = "ddns:ionos_update_url";
 
-    private static readonly Uri IpifyUri =
-        new("https://api.ipify.org?format=text");
+    private static readonly TimeSpan Refresh = TimeSpan.FromDays(1);
 
-    private readonly HttpClient              _http;
-    private readonly IOptions<DdnsOptions>   _options;
-    private readonly ISettingsRepository     _settings;
-    private readonly ILogger                 _log;
+    // Where the public address is asked, in order, until one answers with an IPv4 address
+    private static readonly Uri[] IpServices =
+    [
+        new("https://api.ipify.org"),
+        new("https://ipv4.icanhazip.com"),
+        new("https://ifconfig.me/ip"),
+        new("https://checkip.amazonaws.com"),
+    ];
+
+    private sealed record Sent(DdnsProvider Provider, string Hostname, string Ip, DateTimeOffset At);
+    private sealed record IonosUrl(string Hostname, string Url);
+
+    private readonly HttpClient          _http;
+    private readonly DdnsSettingsStore   _options;
+    private readonly ISettingsRepository _settings;
+    private readonly DdnsProviderClient  _client;
+    private readonly ILogger             _log;
 
     public DdnsUpdater(
         HttpClient            http,
-        IOptions<DdnsOptions> options,
+        DdnsSettingsStore     options,
         ISettingsRepository   settings,
         TrionLogger           trionLogger)
     {
@@ -31,28 +48,41 @@ public sealed class DdnsUpdater : IDdnsUpdater
         _options  = options;
         _settings = settings;
         _log      = trionLogger.CreateLogger(nameof(DdnsUpdater));
+        _client   = new DdnsProviderClient(http)
+        {
+            LoadIonosUrl = async host => await _settings.GetAsync<IonosUrl>(IonosKey) is { } u && u.Hostname == host && u.Url.Length > 0 ? u.Url : null,
+            SaveIonosUrl = (host, url) => _settings.SetAsync(IonosKey, new IonosUrl(host, url)),
+        };
     }
 
-    public async Task UpdateNowAsync(CancellationToken ct = default)
+    public Task UpdateNowAsync(CancellationToken ct = default) => UpdateAsync(force: false, ct);
+
+    /// <summary>Sends the address now, also when the provider has it already ("Update now").</summary>
+    public Task ForceUpdateAsync(CancellationToken ct = default) => UpdateAsync(force: true, ct);
+
+    private async Task UpdateAsync(bool force, CancellationToken ct)
     {
-        var opts = _options.Value;
+        // Re-read every call so settings saved in the UI apply without a restart.
+        var (opts, _) = await _options.GetEffectiveAsync(ct);
         if (opts.Provider == DdnsProvider.None)
             return;
 
         DdnsUpdateResult result;
         try
         {
-            var ip = await GetPublicIpAsync(ct);
-            result = opts.Provider switch
-            {
-                DdnsProvider.NoIp       => await UpdateNoIpAsync(ip, opts, ct),
-                DdnsProvider.DuckDns    => await UpdateDuckDnsAsync(ip, opts, ct),
-                DdnsProvider.Cloudflare => await UpdateCloudflareAsync(ip, opts, ct),
-                _                       => new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow,
-                                               "Unknown provider.")
-            };
+            var ip   = await GetPublicIpAsync(ct);
+            var last = await _settings.GetAsync<Sent>(LastSentKey, ct);
+            if (!force && last is not null && last.Provider == opts.Provider && last.Hostname == opts.Hostname && last.Ip == ip
+                && DateTimeOffset.UtcNow - last.At < Refresh)
+                return;   // nothing changed: the last result stands
+
+            var (ok, error) = await _client.UpdateAsync(opts, ip, ct);
+            result = ok
+                ? new DdnsUpdateResult(true, ip, DateTimeOffset.UtcNow)
+                : new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow, error);
+            if (ok) await _settings.SetAsync(LastSentKey, new Sent(opts.Provider, opts.Hostname, ip, DateTimeOffset.UtcNow), ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _log.LogError(ex, "DDNS update failed.");
             result = new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow, ex.Message);
@@ -61,7 +91,7 @@ public sealed class DdnsUpdater : IDdnsUpdater
         await _settings.SetAsync(LastResultKey, result, ct);
 
         if (result.Success)
-            _log.LogInformation("DDNS updated to {Ip}.", result.NewIp);
+            _log.LogInformation("DDNS ({Provider}) updated {Host} to {Ip}.", opts.Provider, opts.Hostname, result.NewIp);
         else
             _log.LogWarning("DDNS update failed: {Error}", result.ErrorMessage);
     }
@@ -73,87 +103,21 @@ public sealed class DdnsUpdater : IDdnsUpdater
 
     private async Task<string> GetPublicIpAsync(CancellationToken ct)
     {
-        var ip = (await _http.GetStringAsync(IpifyUri, ct)).Trim();
-        if (string.IsNullOrEmpty(ip))
-            throw new InvalidOperationException("Could not detect public IP address.");
-        return ip;
-    }
-
-    // -- Provider implementations -----------------------------------------------
-
-    private async Task<DdnsUpdateResult> UpdateNoIpAsync(
-        string ip, DdnsOptions opts, CancellationToken ct)
-    {
-        var credentials = Convert.ToBase64String(
-            Encoding.ASCII.GetBytes($"{opts.Username}:{opts.Password}"));
-
-        var uri = "https://dynupdate.no-ip.com/nic/update" +
-                  $"?hostname={Uri.EscapeDataString(opts.Hostname)}" +
-                  $"&myip={Uri.EscapeDataString(ip)}";
-
-        using var req = new HttpRequestMessage(HttpMethod.Get, uri);
-        req.Headers.Authorization = new AuthenticationHeaderValue("Basic", credentials);
-        req.Headers.UserAgent.ParseAdd("TrionControlPanel/1.0");
-
-        using var resp = await _http.SendAsync(req, ct);
-        var body = (await resp.Content.ReadAsStringAsync(ct)).Trim();
-
-        // No-IP returns "good <ip>" or "nochg <ip>" on success
-        return body.StartsWith("good ", StringComparison.Ordinal) ||
-               body.StartsWith("nochg ", StringComparison.Ordinal)
-            ? new DdnsUpdateResult(true, ip, DateTimeOffset.UtcNow)
-            : new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow, $"No-IP: {body}");
-    }
-
-    private async Task<DdnsUpdateResult> UpdateDuckDnsAsync(
-        string ip, DdnsOptions opts, CancellationToken ct)
-    {
-        // Strip ".duckdns.org" suffix if the user supplied the full hostname
-        var domain = opts.Hostname.Replace(
-            ".duckdns.org", string.Empty, StringComparison.OrdinalIgnoreCase);
-
-        var uri = "https://www.duckdns.org/update" +
-                  $"?domains={Uri.EscapeDataString(domain)}" +
-                  $"&token={Uri.EscapeDataString(opts.Token)}" +
-                  $"&ip={Uri.EscapeDataString(ip)}";
-
-        var body = (await _http.GetStringAsync(uri, ct)).Trim();
-
-        return body.Equals("OK", StringComparison.OrdinalIgnoreCase)
-            ? new DdnsUpdateResult(true, ip, DateTimeOffset.UtcNow)
-            : new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow, $"DuckDNS: {body}");
-    }
-
-    private async Task<DdnsUpdateResult> UpdateCloudflareAsync(
-        string ip, DdnsOptions opts, CancellationToken ct)
-    {
-        var uri = $"https://api.cloudflare.com/client/v4/zones/{opts.ZoneId}" +
-                  $"/dns_records/{opts.RecordId}";
-
-        var body = JsonSerializer.Serialize(new
+        foreach (var service in IpServices)
         {
-            type    = "A",
-            name    = opts.Hostname,
-            content = ip,
-            ttl     = 60
-        });
-
-        using var req = new HttpRequestMessage(HttpMethod.Put, uri)
-        {
-            Content = new StringContent(body, Encoding.UTF8, "application/json")
-        };
-        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", opts.ApiToken);
-
-        using var resp = await _http.SendAsync(req, ct);
-        var respBody = await resp.Content.ReadAsStringAsync(ct);
-
-        if (!resp.IsSuccessStatusCode)
-            return new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow,
-                $"Cloudflare HTTP {(int)resp.StatusCode}: {respBody}");
-
-        using var doc = JsonDocument.Parse(respBody);
-        return doc.RootElement.TryGetProperty("success", out var success) && success.GetBoolean()
-            ? new DdnsUpdateResult(true, ip, DateTimeOffset.UtcNow)
-            : new DdnsUpdateResult(false, null, DateTimeOffset.UtcNow, $"Cloudflare: {respBody}");
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                var text = (await _http.GetStringAsync(service, timeout.Token)).Trim();
+                if (IPAddress.TryParse(text, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
+                    return ip.ToString();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                _log.LogDebug("Public IP from {Service} failed: {Error}", service, ex.Message);
+            }
+        }
+        throw new InvalidOperationException("Could not detect the public IP address (no IP service answered).");
     }
 }

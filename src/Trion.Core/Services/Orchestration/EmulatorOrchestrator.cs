@@ -26,9 +26,61 @@ public sealed class EmulatorOrchestrator : BackgroundService, IEmulatorOrchestra
         _log   = trionLogger.CreateLogger(nameof(EmulatorOrchestrator));
     }
 
+    /// <summary>
+    /// Finds a process already running a program (its full path): PID and start time. Windows only, where a game
+    /// server outlives Trion (an update, a restart) and nothing else remembers it; on Linux the agent hands a
+    /// running unit back on Start. Replaceable for tests.
+    /// </summary>
+    public Func<string, (int Pid, DateTimeOffset StartedAt)?> FindRunning { get; set; } = RunningProgram.Find;
+
+    /// <summary>
+    /// Takes a server that already runs back under Trion's control, so it shows as running and can be stopped:
+    /// called for every known server when Trion starts. False when it does not run (or Trion tracks it already).
+    /// </summary>
+    public async Task<bool> AdoptRunningAsync(EmulatorProfile profile, CancellationToken ct = default)
+    {
+        var entry = _entries.GetOrAdd(profile.Id, _ => new ProfileEntry(profile));
+        await entry.Lock.WaitAsync(ct);
+        try
+        {
+            if (entry.State is not (ProcessState.Stopped or ProcessState.Crashed)) return false;
+            return Adopt(entry, profile);
+        }
+        finally
+        {
+            entry.Lock.Release();
+        }
+    }
+
+    // Under the entry's lock
+    private bool Adopt(ProfileEntry entry, EmulatorProfile profile)
+    {
+        (int Pid, DateTimeOffset StartedAt)? running;
+        try { running = FindRunning(profile.ExecutablePath); }
+        catch (Exception ex)
+        {
+            _log.LogWarning("Could not look for a running {Program}: {Message}", profile.ExecutablePath, ex.Message);
+            return false;
+        }
+        if (running is not { } found) return false;
+
+        entry.Profile      = profile;
+        entry.State        = ProcessState.Running;
+        entry.Pid          = found.Pid;
+        entry.StartedAt    = found.StartedAt;
+        entry.LastError    = null;
+        entry.RestartCount = 0;
+        _log.LogInformation("Profile {Id} already runs (PID {Pid}); taken back.", profile.Id, found.Pid);
+        return true;
+    }
+
     // -- IEmulatorOrchestrator --------------------------------------------------
 
-    public async Task StartAsync(EmulatorProfile profile, CancellationToken ct = default)
+    public Task StartAsync(EmulatorProfile profile, CancellationToken ct = default) => StartCoreAsync(profile, restart: false, ct);
+
+    // An automatic restart keeps counting its attempts: resetting them here made a server that dies at once restart
+    // for ever ("attempt 1/3" every 10 s). A Start by the user begins again at 0.
+    private async Task StartCoreAsync(EmulatorProfile profile, bool restart, CancellationToken ct)
     {
         var entry = _entries.GetOrAdd(profile.Id, _ => new ProfileEntry(profile));
 
@@ -41,13 +93,32 @@ public sealed class EmulatorOrchestrator : BackgroundService, IEmulatorOrchestra
                 return;
             }
 
+            // It runs already (started before Trion was restarted): a second copy would only fail on its ports
+            if (Adopt(entry, profile)) return;
+
             entry.Profile      = profile;   // refresh in case definition changed
             entry.State        = ProcessState.Starting;
             entry.LastError    = null;
-            entry.RestartCount = 0;
+            if (!restart) entry.RestartCount = 0;
 
-            var result = await _agent.LaunchProcessAsync(
-                new LaunchRequest(profile.ExecutablePath, [], profile.WorkingDirectory), ct: ct);
+            LaunchResult result;
+            try
+            {
+                result = await _agent.LaunchProcessAsync(
+                    new LaunchRequest(profile.ExecutablePath, [], profile.WorkingDirectory), ct: ct);
+            }
+            catch (Exception ex)
+            {
+                // Without this the profile stayed "Starting" for ever and every later Start was ignored
+                entry.State     = ProcessState.Crashed;
+                entry.LastError = ex is OperationCanceledException
+                    ? "Trion Agent did not answer in time, so the server was not started."
+                    : ex.Message;
+                _log.LogError("Failed to start profile {Id}: {Error}", profile.Id, entry.LastError);
+                if (ex is OperationCanceledException && !ct.IsCancellationRequested)
+                    throw new TimeoutException(entry.LastError, ex);
+                throw;
+            }
 
             if (result.Success)
             {
@@ -204,7 +275,7 @@ public sealed class EmulatorOrchestrator : BackgroundService, IEmulatorOrchestra
                     {
                         // Reset to Stopped so StartAsync can proceed through its guard
                         entry.State = ProcessState.Stopped;
-                        await StartAsync(entry.Profile, stoppingToken);
+                        await StartCoreAsync(entry.Profile, restart: true, stoppingToken);
                     }
                     catch (Exception ex)
                     {

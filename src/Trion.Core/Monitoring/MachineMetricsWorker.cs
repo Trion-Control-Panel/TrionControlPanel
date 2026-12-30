@@ -56,7 +56,7 @@ public sealed class MachineMetricsWorker : BackgroundService
             }
             catch (Exception ex)
             {
-                _log.LogError(ex, "MachineMetricsWorker poll failed -- retrying in {Delay}s.", RetryDelay.TotalSeconds);
+                _log.LogError(ex, "MachineMetricsWorker poll failed – retrying in {Delay}s.", RetryDelay.TotalSeconds);
                 try { await Task.Delay(RetryDelay, stoppingToken); }
                 catch (OperationCanceledException) { break; }
             }

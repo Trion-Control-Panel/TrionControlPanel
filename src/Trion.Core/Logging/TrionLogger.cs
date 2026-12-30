@@ -73,8 +73,40 @@ public sealed class TrionLogger : ILoggerProvider, IAsyncDisposable
             FilePath:  string.Empty,
             Line:      0);
 
-        if (!_queue.TryAdd(entry))
+        // During shutdown the queue is closed (or gone): the line is dropped, not an exception
+        bool queued;
+        try { queued = Volatile.Read(ref _disposed) == 0 && _queue.TryAdd(entry); }
+        catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException) { queued = false; }
+        if (!queued)
             Interlocked.Increment(ref _droppedCount);
+
+        var recent = new RecentLogEntry(entry.Timestamp, trionLevel, category, text);
+        lock (_recent)
+        {
+            if (_recent.Count == RecentCapacity) _recent.Dequeue();
+            _recent.Enqueue(recent);
+        }
+        EntryLogged?.Invoke(recent);
+    }
+
+    // -- Recent-entries buffer (event log UI) ---------------------------------
+
+    private const int RecentCapacity = 500;
+    private readonly Queue<RecentLogEntry> _recent = new(RecentCapacity);
+
+    /// <summary>Fired synchronously for every entry that passes the level filter.</summary>
+    public event Action<RecentLogEntry>? EntryLogged;
+
+    /// <summary>The last <c>500</c> entries that passed the level filter, oldest first.</summary>
+    public IReadOnlyList<RecentLogEntry> GetRecent()
+    {
+        lock (_recent) return _recent.ToArray();
+    }
+
+    /// <summary>Clears the in-memory buffer only; log files are untouched.</summary>
+    public void ClearRecent()
+    {
+        lock (_recent) _recent.Clear();
     }
 
     // -- Background writer ----------------------------------------------------
@@ -145,13 +177,29 @@ public sealed class TrionLogger : ILoggerProvider, IAsyncDisposable
         _todayWriter = new StreamWriter(path, append: true, Encoding.UTF8) { AutoFlush = false };
     }
 
+    /// <summary>The folder today's log file is written to (bug reports attach it).</summary>
+    public string CurrentFolder => ResolveFolder();
+
+    // An absolute Logging:Trion:Folder wins. A relative one (appsettings.json ships "Logs") or none:
+    // systemd's log folder when the unit has LogsDirectory= (the program folder is read-only
+    // there), else that folder next to the program.
     private string ResolveFolder()
     {
         var folder = _optsMon.CurrentValue.Folder;
-        return string.IsNullOrWhiteSpace(folder)
-            ? Path.Combine(AppContext.BaseDirectory, "Logs")
-            : folder;
+        if (!string.IsNullOrWhiteSpace(folder) && Path.IsPathRooted(folder)) return folder;
+        if (Environment.GetEnvironmentVariable("LOGS_DIRECTORY") is { Length: > 0 }) return DefaultFolder;
+        return string.IsNullOrWhiteSpace(folder) ? DefaultFolder : Path.Combine(AppContext.BaseDirectory, folder);
     }
+
+    /// <summary>
+    /// Where logs go when Logging:Trion:Folder is not set: the folder systemd gives a unit with
+    /// LogsDirectory= ($LOGS_DIRECTORY, e.g. /var/log/trion/web: the units make /opt read-only),
+    /// else Logs next to the program.
+    /// </summary>
+    public static string DefaultFolder =>
+        Environment.GetEnvironmentVariable("LOGS_DIRECTORY")?.Split(':')[0] is { Length: > 0 } systemd
+            ? systemd
+            : Path.Combine(AppContext.BaseDirectory, "Logs");
 
     // -- Housekeeping ----------------------------------------------------------
 
@@ -252,8 +300,13 @@ public sealed class TrionLogger : ILoggerProvider, IAsyncDisposable
 
     // -- Disposal --------------------------------------------------------------
 
+    private int _disposed;
+
+    // Called twice at shutdown (as the logging provider and as a DI singleton): the second call
+    // used to crash the process on the already disposed queue
     public async ValueTask DisposeAsync()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         _queue.CompleteAdding();
         await _cts.CancelAsync();
         _writerThread.Join(TimeSpan.FromSeconds(5));

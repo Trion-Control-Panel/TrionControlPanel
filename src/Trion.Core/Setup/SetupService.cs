@@ -8,8 +8,10 @@ using Dapper;
 using MySqlConnector;
 using Trion.Core.Abstractions.Services;
 using Trion.Core.Abstractions.Settings;
+using Trion.Core.Auth;
 using Trion.Core.Constants;
 using Trion.Core.Database;
+using Trion.Core.Settings;
 
 namespace Trion.Core.Setup;
 
@@ -19,11 +21,15 @@ namespace Trion.Core.Setup;
 /// </summary>
 public sealed class SetupService
 {
-    private readonly ISettingsRepository _settings;
+    private readonly ISettingsRepository    _settings;
+    private readonly PhoenixIdentityService _phoenixIdentity;
+    private readonly ISecretStore           _secrets;
 
-    public SetupService(ISettingsRepository settings)
+    public SetupService(ISettingsRepository settings, PhoenixIdentityService phoenixIdentity, ISecretStore secrets)
     {
-        _settings = settings;
+        _settings        = settings;
+        _phoenixIdentity = phoenixIdentity;
+        _secrets         = secrets;
     }
 
     // -- Setup state ------------------------------------------------------
@@ -49,18 +55,36 @@ public sealed class SetupService
 
     // -- Connection validation --------------------------------------------
 
-    public async Task<(bool Ok, string? Error)> TestMySqlAsync(
+    /// <summary>
+    /// Tries the connection string of "a server I already have" and returns the one setup will use. A string that
+    /// names no database gets Trion's own (<see cref="SettingsStorage.DatabaseName"/>), created when it is missing:
+    /// without one the connection opens fine and setup only fails at its end with MySQL's "No database selected".
+    /// </summary>
+    public async Task<(bool Ok, string? Error, string ConnectionString)> TestMySqlAsync(
         string connStr, CancellationToken ct = default)
     {
+        if (await IsCompletedAsync(ct)) return (false, AlreadyCompleted, connStr);
         try
         {
-            await using var conn = new MySqlConnection(connStr);
+            var builder = new MySqlConnectionStringBuilder(connStr);
+            if (string.IsNullOrWhiteSpace(builder.Database))
+            {
+                await using (var admin = new MySqlConnection(builder.ConnectionString))
+                {
+                    await admin.OpenAsync(ct);
+                    await using var create = new MySqlCommand(
+                        $"CREATE DATABASE IF NOT EXISTS `{SettingsStorage.DatabaseName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", admin);
+                    await create.ExecuteNonQueryAsync(ct);
+                }
+                builder.Database = SettingsStorage.DatabaseName;
+            }
+            await using var conn = new MySqlConnection(builder.ConnectionString);
             await conn.OpenAsync(ct);
-            return (true, null);
+            return (true, null, builder.ConnectionString);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message);
+            return (false, ex.Message, connStr);
         }
     }
 
@@ -68,6 +92,7 @@ public sealed class SetupService
         string username, string password, EmulatorType emulatorType,
         string connStr, CancellationToken ct = default)
     {
+        if (await IsCompletedAsync(ct)) return (false, AlreadyCompleted);
         try
         {
             await using var conn = new MySqlConnection(connStr);
@@ -94,42 +119,27 @@ public sealed class SetupService
     }
 
     /// <summary>
-    /// Validates credentials against the Flying-Phoenix API.
-    /// No emulator database connection is required.
+    /// Validates credentials against the Flying-Phoenix API. No emulator database
+    /// connection is required. On success also stores the returned Phoenix API key
+    /// and tier (<see cref="SetupKeys.PhoenixApiKey"/>/<see cref="SetupKeys.PhoenixApiTier"/>)
+    /// so the Plugin Store step of the wizard can show tier-appropriate plugins
+    /// immediately, without waiting for the first post-restart login.
     /// </summary>
-    public async Task<(bool Ok, string? Error)> ValidatePhoenixApiAccountAsync(
+    public async Task<PhoenixLoginResult> ValidatePhoenixApiAccountAsync(
         string username, string password, CancellationToken ct = default)
     {
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
-            var url  = ApiEndpoints.AccountLoginUrl(ExternalLinks.ApiDefaultHost);
-            var resp = await http.PostAsJsonAsync(url, new { username, password }, ct);
+        // A Phoenix sign-in stores that account as the linked one, which may sign in as owner:
+        // after setup only a signed-in owner links an account, never the anonymous wizard
+        if (await IsCompletedAsync(ct)) return PhoenixLoginResult.Fail(AlreadyCompleted);
+        return await _phoenixIdentity.LoginAsync(username, password, ct);
+    }
 
-            if (!resp.IsSuccessStatusCode)
-                return (false, $"Phoenix API returned {(int)resp.StatusCode}. Check your credentials.");
-
-            var body = await resp.Content.ReadFromJsonAsync<PhoenixLoginResponse>(ct);
-            if (body is null || string.IsNullOrEmpty(body.Token))
-                return (false, "Invalid response from the Phoenix API.");
-
-            if (body.IsBanned)
-                return (false, "This account is banned.");
-
-            return (true, null);
-        }
-        catch (HttpRequestException)
-        {
-            return (false, "Cannot reach the Trion/Phoenix server. Check your internet connection.");
-        }
-        catch (TaskCanceledException)
-        {
-            return (false, "Request timed out.");
-        }
-        catch (Exception ex)
-        {
-            return (false, ex.Message);
-        }
+    /// <summary>Second step when <see cref="ValidatePhoenixApiAccountAsync"/> asked for a 2FA code.</summary>
+    public async Task<PhoenixLoginResult> VerifyPhoenixTwoFactorAsync(
+        string challengeToken, string code, CancellationToken ct = default)
+    {
+        if (await IsCompletedAsync(ct)) return PhoenixLoginResult.Fail(AlreadyCompleted);
+        return await _phoenixIdentity.VerifyTwoFactorAsync(challengeToken, code, ct);
     }
 
     public async Task CompleteWithPhoenixApiAccountAsync(
@@ -137,12 +147,13 @@ public sealed class SetupService
         bool useMySql, string? mysqlConnStr,
         CancellationToken ct = default)
     {
+        await EnsureNotCompletedAsync(ct);
         // Store only the username -- no password hash.
         // Every login will re-verify live against the Phoenix API.
         await _settings.SetAsync("bootstrap_username",  username,      ct);
         await _settings.SetAsync(SetupKeys.AccountType, "phoenix_api", ct);
 
-        await FinalizeAsync(useMySql, mysqlConnStr, ct);
+        await FinalizeOrUndoAsync(useMySql, mysqlConnStr, ct);
     }
 
     // -- Completion -------------------------------------------------------
@@ -152,13 +163,14 @@ public sealed class SetupService
         bool useMySql, string? mysqlConnStr,
         CancellationToken ct = default)
     {
+        await EnsureNotCompletedAsync(ct);
         var hash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
 
         await _settings.SetAsync("bootstrap_username",    username, ct);
         await _settings.SetAsync("bootstrap_password_hash", hash,   ct);
         await _settings.SetAsync(SetupKeys.AccountType,   "local",  ct);
 
-        await FinalizeAsync(useMySql, mysqlConnStr, ct);
+        await FinalizeOrUndoAsync(useMySql, mysqlConnStr, ct);
     }
 
     public async Task CompleteWithPhoenixAccountAsync(
@@ -167,6 +179,7 @@ public sealed class SetupService
         bool useMySql, string? mysqlConnStr,
         CancellationToken ct = default)
     {
+        await EnsureNotCompletedAsync(ct);
         // Store BCrypt of the Phoenix password -- user logs into panel with their game password.
         var hash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
 
@@ -176,20 +189,62 @@ public sealed class SetupService
         await _settings.SetAsync(SetupKeys.PhoenixType,   emulatorType.ToString(),  ct);
         await _settings.SetAsync(SetupKeys.PhoenixConn,   emulatorConnStr,          ct);
 
-        await FinalizeAsync(useMySql, mysqlConnStr, ct);
+        await FinalizeOrUndoAsync(useMySql, mysqlConnStr, ct);
     }
 
     // -- Private helpers --------------------------------------------------
 
+    // Setup runs once: afterwards it must never replace the owner account, even from a
+    // setup page that was left open in a browser
+    /// <summary>
+    /// Set by the wizard when the MySQL connection is to the MySQL Trion installed (and on
+    /// Windows starts) itself; written to trion-db.json so startup brings it up first.
+    /// </summary>
+    public bool ManagedMySql { get; set; }
+
+    private const string AlreadyCompleted = "Setup has already been completed.";
+
+    private async Task EnsureNotCompletedAsync(CancellationToken ct)
+    {
+        if (await IsCompletedAsync(ct))
+            throw new InvalidOperationException(AlreadyCompleted);
+    }
+
+    // The owner account is saved before FinalizeAsync, and IsCompletedAsync counts a saved
+    // owner as a finished setup (installs from before the Completed flag). So when finalizing
+    // fails, the account goes again: otherwise a half-done setup could never be retried.
+    private async Task FinalizeOrUndoAsync(bool useMySql, string? mysqlConnStr, CancellationToken ct)
+    {
+        try
+        {
+            await FinalizeAsync(useMySql, mysqlConnStr, ct);
+        }
+        catch
+        {
+            foreach (var key in new[] { "bootstrap_username", "bootstrap_password_hash",
+                                        SetupKeys.AccountType, SetupKeys.PhoenixType, SetupKeys.PhoenixConn })
+            {
+                try { await _settings.DeleteAsync(key, CancellationToken.None); } catch { /* undo the rest */ }
+            }
+            throw;
+        }
+    }
+
     private async Task FinalizeAsync(bool useMySql, string? mysqlConnStr, CancellationToken ct)
     {
         // Generate the HMAC shared key used between Trion.Web and Trion.Agent.
-        // Write it to the platform secrets file; also persist it in the settings DB as a backup.
-        var existingKey = await _settings.GetAsync<string>(SetupKeys.AgentHmacKey, ct);
-        if (string.IsNullOrWhiteSpace(existingKey))
+        // Write it to the platform secrets file; also keep a backup in the secret store.
+        var existingKey = await AgentKeyBackup.GetAsync(_settings, _secrets, ct);
+        if (string.IsNullOrWhiteSpace(existingKey) && AgentSecretsFile.ReadKey() is { Length: > 0 } fileKey)
+        {
+            // The install script created the key before the agent started (Linux): keep it,
+            // or the running agent would not accept Trion's commands until it restarts
+            AgentKeyBackup.Set(_secrets, fileKey);
+        }
+        else if (string.IsNullOrWhiteSpace(existingKey))
         {
             var hmacKey = AgentSecretsFile.GenerateAndWrite();
-            await _settings.SetAsync(SetupKeys.AgentHmacKey, hmacKey, ct);
+            AgentKeyBackup.Set(_secrets, hmacKey);
         }
         else if (!AgentSecretsFile.Exists)
         {
@@ -204,14 +259,18 @@ public sealed class SetupService
             await conn.OpenAsync(ct);
             await MySqlSettingsMigrations.RunAsync(conn);
 
-            var mysqlRepo = new MySqlSettingsRepository(mysqlConnStr);
-            await CopySettingsToMySqlAsync(mysqlRepo, ct);
-            await mysqlRepo.SetAsync(SetupKeys.Completed, true, ct);
-
             await _settings.SetAsync(SetupKeys.DbType,    "mysql",     ct);
             await _settings.SetAsync(SetupKeys.DbConnStr, mysqlConnStr, ct);
 
-            WriteMySqlConfigFile(mysqlConnStr);
+            // Everything setup stored so far (account, MySQL admin login, Phoenix identity...)
+            var mysqlRepo = new MySqlSettingsRepository(mysqlConnStr);
+            if (_settings is SettingsRepository sqlite)
+                await SettingsStorage.CopyAllAsync(sqlite, mysqlRepo, ct);
+            else
+                await CopySettingsToMySqlAsync(mysqlRepo, ct);
+            await mysqlRepo.SetAsync(SetupKeys.Completed, true, ct);
+
+            SettingsStorage.Write(new SettingsStorageConfig("mysql", mysqlConnStr, ManagedMySql));
         }
         else
         {
@@ -229,6 +288,8 @@ public sealed class SetupService
             "bootstrap_username", "bootstrap_password_hash",
             SetupKeys.AccountType, SetupKeys.PhoenixType, SetupKeys.PhoenixConn,
             SetupKeys.DbType, SetupKeys.DbConnStr,
+            SetupKeys.PhoenixApiTier, SetupKeys.PhoenixAccountUsername,
+            SetupKeys.InstallUuid,                              // the API key itself is in ISecretStore
         };
 
         foreach (var key in keysToMigrate)
@@ -237,18 +298,6 @@ public sealed class SetupService
             if (value is not null)
                 await target.SetAsync(key, value, ct);
         }
-    }
-
-    private static void WriteMySqlConfigFile(string connStr)
-    {
-        var path    = Path.Combine(AppContext.BaseDirectory, "trion-db.json");
-        var content = JsonSerializer.Serialize(new
-        {
-            DatabaseType     = "mysql",
-            ConnectionString = connStr,
-        }, new JsonSerializerOptions { WriteIndented = true });
-
-        File.WriteAllText(path, content);
     }
 
     private static string ComputeWowHash(string username, string password)
@@ -260,8 +309,4 @@ public sealed class SetupService
 
     // -- DTOs -----------------------------------------------------------------
 
-    private sealed record PhoenixLoginResponse(
-        [property: JsonPropertyName("token")]      string  Token,
-        [property: JsonPropertyName("is_banned")]  bool    IsBanned
-    );
 }

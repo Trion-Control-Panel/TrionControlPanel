@@ -49,6 +49,20 @@ public interface IMySqlSetupService
     /// <summary>How long MySQL has been running. Zero when not running.</summary>
     TimeSpan Uptime { get; }
 
+    // -- A mysqld Trion does not track -----------------------------------------
+
+    /// <summary>
+    /// A mysqld (or mariadbd) that runs while Trion's is not tracked as running: left by the Trion before an
+    /// update, started by hand, or another installation's. Null when there is none, or on Linux (systemd runs it).
+    /// </summary>
+    Trion.Plugins.Sdk.Infrastructure.UnmanagedProcess? FindUntracked() => null;
+
+    /// <summary>Takes that process over as the running MySQL.</summary>
+    Task AdoptAsync(int processId, CancellationToken ct = default) => throw new PlatformNotSupportedException();
+
+    /// <summary>Stops that process (Ctrl+C, then by force) and starts Trion's MySQL.</summary>
+    Task ReplaceAsync(int processId, CancellationToken ct = default) => throw new PlatformNotSupportedException();
+
     // -- Events ----------------------------------------------------------------
 
     /// <summary>

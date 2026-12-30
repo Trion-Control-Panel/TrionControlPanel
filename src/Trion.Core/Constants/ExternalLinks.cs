@@ -8,13 +8,18 @@ public static class ExternalLinks
 {
     // -- Trion / Flying-Phoenix ------------------------------------------------
 
-    /// <summary>Default API host. Loaded into AppLinks.ApiBaseUrl on startup.</summary>
-    public const string ApiDefaultHost = "https://flying-phoenix.dev";
+    /// <summary>
+    /// The Phoenix server Trion talks to when none is configured. This source names none: the address is a
+    /// stand-in that can never be reached (.invalid is reserved for that), so every call fails like a server
+    /// that is offline. Set your own with Phoenix:Host (see docs/SETUP.md).
+    /// </summary>
+    public const string ApiDefaultHost = "https://phoenix.invalid";
 
-    public const string WebSite  = "https://flying-phoenix.dev/";
-    public const string Support  = "https://flying-phoenix.dev/support";
-    public const string Discord  = "https://discord.gg/By4nkETRXS";
-    public const string Donation = "https://flying-phoenix.dev/support";
+    // Set these in your own build; empty means "no link".
+    public const string WebSite  = "";
+    public const string Support  = "";
+    public const string Discord  = "";
+    public const string Donation = "";
 
     /// <summary>Dev / local fallback when the main API host is unreachable.</summary>
     public const string ApiBackupHost = "http://localhost:5000";
@@ -28,13 +33,17 @@ public static class ExternalLinks
     // Update both MySqlVersion and MySqlCdnDownload together whenever upgrading MySQL.
 
     /// <summary>MySQL version served by the Trion API and used for the local cache filename.</summary>
-    public const string MySqlVersion = "8.4.8";
+    public const string MySqlVersion = "8.4.11";
 
     /// <summary>
     /// Direct CDN fallback -- only used when the Trion API download fails.
+    /// MySQL's CDN only keeps a rolling window of recent point releases at this path, so this
+    /// WILL go stale again as new 8.4.x LTS releases come out and old ones get pruned -- the
+    /// real fix is uploading a package via Phoenix's /admin/downloads Tool Packages page so the
+    /// primary (Trion API) path never needs this fallback at all.
     /// </summary>
     public const string MySqlCdnDownload =
-        "https://cdn.mysql.com//Downloads/MySQL-8.4/mysql-8.4.8-winx64.zip";
+        "https://cdn.mysql.com/Downloads/MySQL-8.4/mysql-8.4.11-winx64.zip";
 
     // -- Web server package (nginx + PHP combined) ----------------------------
     // The combined webserver.zip is uploaded via the admin panel and served from the
@@ -45,7 +54,7 @@ public static class ExternalLinks
     public const string NginxVersion = "1.28.2";
 
     /// <summary>PHP version bundled inside the web server package. Used for display and config generation.</summary>
-    public const string PhpVersion = "8.3.20";
+    public const string PhpVersion = "8.5.12";
 
     // -- Emulator repositories -------------------------------------------------
 

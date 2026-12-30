@@ -63,7 +63,7 @@ public sealed class ProcessMonitor : BackgroundService, IProcessMonitor
 
         if (opts.ProcessNameFilter.Length == 0 && _trackedPids.IsEmpty)
             _log.LogWarning(
-                "ProcessMonitor: ProcessNameFilter is empty and no PIDs tracked -- " +
+                "ProcessMonitor: ProcessNameFilter is empty and no PIDs tracked – " +
                 "no processes will be monitored until Track() is called.");
 
         _log.LogInformation("ProcessMonitor started.");
@@ -84,7 +84,7 @@ public sealed class ProcessMonitor : BackgroundService, IProcessMonitor
             }
             catch (Exception ex)
             {
-                _log.LogError(ex, "ProcessMonitor poll failed -- retrying in {Delay}s.", RetryDelay.TotalSeconds);
+                _log.LogError(ex, "ProcessMonitor poll failed – retrying in {Delay}s.", RetryDelay.TotalSeconds);
                 try { await Task.Delay(RetryDelay, stoppingToken); }
                 catch (OperationCanceledException) { break; }
             }
