@@ -27,6 +27,13 @@ public sealed class ServiceControlHandler
     {
         var action = cmd.Action.ToLowerInvariant();
 
+        if (action is not ("start" or "stop" or "restart" or "status"))
+        {
+            return new ServiceControlResponse(false,
+                ServiceState.Unknown.ToString(), ServiceState.Unknown.ToString(),
+                $"Unknown action: {action}");
+        }
+
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
             return await HandleLinuxAsync(cmd.ServiceName, action, ct);
 
@@ -96,7 +103,7 @@ public sealed class ServiceControlHandler
     {
         var isActiveCmd = new LaunchProcessCommand(
             ExecutablePath:   "/usr/bin/systemctl",
-            Arguments:        ["is-active", "--quiet", serviceName],
+            Arguments:        ["is-active", serviceName],
             WorkingDirectory: null);
 
         // is-active exits 0 if active, non-zero otherwise -- but since we don't

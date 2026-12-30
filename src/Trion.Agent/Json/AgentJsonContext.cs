@@ -19,7 +19,19 @@ namespace Trion.Agent.Json;
 [JsonSerializable(typeof(IsProcessAliveResponse))]
 [JsonSerializable(typeof(PingCommand))]
 [JsonSerializable(typeof(PingResponse))]
+[JsonSerializable(typeof(PackageCommand))]
+[JsonSerializable(typeof(PackageResponse))]
+[JsonSerializable(typeof(InfraConfigCommand))]
+[JsonSerializable(typeof(InfraConfigResponse))]
+[JsonSerializable(typeof(FirewallCommand))]
+[JsonSerializable(typeof(FirewallResponse))]
+[JsonSerializable(typeof(Fail2banCommand))]
+[JsonSerializable(typeof(Fail2banResponse))]
+[JsonSerializable(typeof(Fail2banConfig))]
+[JsonSerializable(typeof(RepackBuildCommand))]
+[JsonSerializable(typeof(RepackBuildResponse))]
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,   // also reads PascalCase, as older Trion.Web builds sent it
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 internal partial class AgentJsonContext : JsonSerializerContext { }

@@ -20,6 +20,10 @@ public sealed class CommandDispatcher
     private readonly ProcessLaunchHandler  _launch;
     private readonly ServiceControlHandler _service;
     private readonly ProcessKillHandler    _kill;
+    private readonly InfraPackageHandler   _infra;
+    private readonly FirewallHandler       _firewall;
+    private readonly Fail2banHandler       _fail2ban;
+    private readonly RepackBuildHandler    _build;
     private readonly ILogger               _log;
 
     public CommandDispatcher(
@@ -28,6 +32,10 @@ public sealed class CommandDispatcher
         ProcessLaunchHandler   launch,
         ServiceControlHandler  service,
         ProcessKillHandler     kill,
+        InfraPackageHandler    infra,
+        FirewallHandler        firewall,
+        Fail2banHandler        fail2ban,
+        RepackBuildHandler     build,
         TrionLogger            trionLogger)
     {
         _hmac       = hmac;
@@ -35,6 +43,10 @@ public sealed class CommandDispatcher
         _launch     = launch;
         _service    = service;
         _kill       = kill;
+        _infra      = infra;
+        _firewall   = firewall;
+        _fail2ban   = fail2ban;
+        _build      = build;
         _log        = trionLogger.CreateLogger(nameof(CommandDispatcher));
     }
 
@@ -60,7 +72,7 @@ public sealed class CommandDispatcher
             return Fail("NULL_COMMAND");
 
         // -- HMAC validation --------------------------------------------------
-        // New clients include a Timestamp; legacy clients send Timestamp = 0.
+        // Every command carries a Timestamp, which is signed with it.
         // Signed data format: "{Timestamp}:{CommandType}{Payload}"
         var signedData = $"{command.Timestamp}:{command.CommandType}{command.Payload}";
         if (!_hmac.Validate(signedData, command.Hmac, _sharedKey))
@@ -72,8 +84,7 @@ public sealed class CommandDispatcher
         // -- Replay protection ------------------------------------------------
         // Reject commands with a timestamp older than 30 seconds or more than
         // 5 seconds in the future (clock skew tolerance).
-        // Commands with Timestamp = 0 are legacy clients — skip the window check.
-        if (command.Timestamp != 0)
+        // A command without a timestamp (0) is far outside the window, so it is refused too.
         {
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var age = now - command.Timestamp;
@@ -94,6 +105,11 @@ public sealed class CommandDispatcher
                 AgentCommandType.ServiceControl => await ServiceAsync(command.Payload, ct),
                 AgentCommandType.IsProcessAlive => await IsAliveAsync(command.Payload, ct),
                 AgentCommandType.Ping           => Ping(),
+                AgentCommandType.Package        => await PackageAsync(command.Payload, ct),
+                AgentCommandType.InfraConfig    => await InfraConfigAsync(command.Payload, ct),
+                AgentCommandType.Firewall       => await FirewallAsync(command.Payload, ct),
+                AgentCommandType.Fail2ban       => await Fail2banAsync(command.Payload, ct),
+                AgentCommandType.RepackBuild    => await RepackBuildAsync(command.Payload, ct),
                 _                               => Fail($"UNKNOWN_COMMAND:{command.CommandType}")
             };
         }
@@ -128,6 +144,46 @@ public sealed class CommandDispatcher
         if (cmd is null) return Fail("BAD_PAYLOAD");
         var resp = await _service.HandleAsync(cmd, ct);
         return Succeed(JsonSerializer.Serialize(resp, AgentJsonContext.Default.ServiceControlResponse));
+    }
+
+    private async Task<string> PackageAsync(string payload, CancellationToken ct)
+    {
+        var cmd = Deserialize(payload, AgentJsonContext.Default.PackageCommand);
+        if (cmd is null) return Fail("BAD_PAYLOAD");
+        var resp = await _infra.HandleAsync(cmd, ct);
+        return Succeed(JsonSerializer.Serialize(resp, AgentJsonContext.Default.PackageResponse));
+    }
+
+    private async Task<string> InfraConfigAsync(string payload, CancellationToken ct)
+    {
+        var cmd = Deserialize(payload, AgentJsonContext.Default.InfraConfigCommand);
+        if (cmd is null) return Fail("BAD_PAYLOAD");
+        var resp = await _infra.HandleAsync(cmd, ct);
+        return Succeed(JsonSerializer.Serialize(resp, AgentJsonContext.Default.InfraConfigResponse));
+    }
+
+    private async Task<string> FirewallAsync(string payload, CancellationToken ct)
+    {
+        var cmd = Deserialize(payload, AgentJsonContext.Default.FirewallCommand);
+        if (cmd is null) return Fail("BAD_PAYLOAD");
+        var resp = await _firewall.HandleAsync(cmd, ct);
+        return Succeed(JsonSerializer.Serialize(resp, AgentJsonContext.Default.FirewallResponse));
+    }
+
+    private async Task<string> Fail2banAsync(string payload, CancellationToken ct)
+    {
+        var cmd = Deserialize(payload, AgentJsonContext.Default.Fail2banCommand);
+        if (cmd is null) return Fail("BAD_PAYLOAD");
+        var resp = await _fail2ban.HandleAsync(cmd, ct);
+        return Succeed(JsonSerializer.Serialize(resp, AgentJsonContext.Default.Fail2banResponse));
+    }
+
+    private async Task<string> RepackBuildAsync(string payload, CancellationToken ct)
+    {
+        var cmd = Deserialize(payload, AgentJsonContext.Default.RepackBuildCommand);
+        if (cmd is null) return Fail("BAD_PAYLOAD");
+        var resp = await _build.HandleAsync(cmd, ct);
+        return Succeed(JsonSerializer.Serialize(resp, AgentJsonContext.Default.RepackBuildResponse));
     }
 
     private async Task<string> IsAliveAsync(string payload, CancellationToken ct)

@@ -31,6 +31,12 @@ public sealed partial class CommandAllowlist
         "mangosd.exe",
         "realmd",
         "realmd.exe",
+        "bnetserver",       // TrinityCore master's auth server
+        "bnetserver.exe",
+        "world",            // AscEmu's world and logon servers
+        "world.exe",
+        "logon",
+        "logon.exe",
         // Client data extraction tools (in execution order)
         "mapextractor",
         "mapextractor.exe",
@@ -52,68 +58,44 @@ public sealed partial class CommandAllowlist
     {
         ["/usr/bin/systemctl"] = new ArgumentRule(
             AllowedFirstArgs: ["start", "stop", "restart", "status"],
-            ServiceNamePattern: ServiceNameRegex()),
+            ServiceNamePattern: ManagedUnitRegex()),
         [@"C:\Windows\System32\sc.exe"] = new ArgumentRule(
             AllowedFirstArgs: ["start", "stop", "query"],
             ServiceNamePattern: ServiceNameRegex()),
-        // Package managers -- only known packages permitted
-        ["/usr/bin/apt-get"] = new ArgumentRule(
-            AllowedFirstArgs: ["install"],
-            ServiceNamePattern: PackageNameRegex()),
-        ["/usr/bin/dnf"] = new ArgumentRule(
-            AllowedFirstArgs: ["install"],
-            ServiceNamePattern: PackageNameRegex()),
     };
 
-    // -- Git executables -- URL allowlist enforcement ----------------------------
-    private static readonly HashSet<string> GitExecutables = new(StringComparer.Ordinal)
-    {
-        "/usr/bin/git",
-        @"C:\Program Files\Git\bin\git.exe",
-    };
-
-    private static readonly HashSet<string> AllowedGitRepoUrls =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "https://github.com/TrinityCore/TrinityCore.git",
-            "https://github.com/azerothcore/azerothcore-wotlk.git",
-            "https://github.com/cmangos/mangos-wotlk.git",
-        };
-
-    // -- msiexec -- Windows MSI installer (silent installs only) ---------------
-    private static readonly string MsiExecPath =
-        @"C:\Windows\System32\msiexec.exe";
-
-    private static readonly HashSet<string> AllowedMsiFlags =
-        new(StringComparer.OrdinalIgnoreCase) { "/quiet", "/norestart", "/passive" };
+    // Package managers, git and msiexec are not here any more: packages go through the typed "package"
+    // command and builds through "repack_build", which check every value themselves. A general
+    // "run apt-get/git with these arguments" let option flags through (git fetch --upload-pack=...).
 
     // -- Shell metacharacters that must never appear in any argument -----------
     [GeneratedRegex(@"[;&|`$<>!\\*?{}\[\]()'""]")]
     private static partial Regex ShellMetacharRegex();
 
-    [GeneratedRegex(@"^[a-zA-Z0-9_\-]{1,64}$")]
+    // Same set minus the backslash, for values that are validated as absolute paths.
+    // A backslash is the directory separator on Windows, so a path can't be rejected for it.
+    [GeneratedRegex(@"[;&|`$<>!*?{}\[\]()'""]")]
+    private static partial Regex PathMetacharRegex();
+
+    private static readonly bool IsWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+
+    // systemd unit names: dots allowed (php8.3-fpm), but never first, so ".." or "-x" cannot pass
+    [GeneratedRegex(@"\A[a-zA-Z0-9_][a-zA-Z0-9_.@\-]{0,63}\z")]
     private static partial Regex ServiceNameRegex();
 
-    // Package names: letters, numbers, dots, plus, hyphens -- mirrors Debian/RPM naming
-    [GeneratedRegex(@"^[a-zA-Z0-9][a-zA-Z0-9\.\+\-]{0,127}$")]
-    private static partial Regex PackageNameRegex();
+    // systemctl only touches the services Trion manages (database, web server) and the game servers'
+    // own units: never ssh, the agent itself or anything else on the machine.
+    [GeneratedRegex(@"\A(mysql|mysqld|mariadb|nginx|php-fpm|php\d\.\d-fpm|php\d{2}-php-fpm|trion-server-[a-z0-9-]{1,80})(\.service)?\z")]
+    private static partial Regex ManagedUnitRegex();
 
     // -- Public validation -----------------------------------------------------
 
     public bool IsPermitted(string executablePath, string[] arguments)
     {
-        if (string.IsNullOrWhiteSpace(executablePath))
+        if (!IsSafeAbsolutePath(executablePath) || arguments is null)
             return false;
 
-        // Must be an absolute path
-        if (!Path.IsPathRooted(executablePath))
-            return false;
-
-        // Check shell metacharacters in the path itself
-        if (ShellMetacharRegex().IsMatch(executablePath))
-            return false;
-
-        // Check each argument for metacharacters
+        // No argument may hold a shell metacharacter
         foreach (var arg in arguments)
         {
             if (arg is null || ShellMetacharRegex().IsMatch(arg))
@@ -131,94 +113,54 @@ public sealed partial class CommandAllowlist
         if (SystemExecutables.TryGetValue(executablePath, out var rule))
             return ValidateSystemArguments(rule, arguments);
 
-        // Git: restricted to clone/fetch from hardcoded repository URLs
-        if (GitExecutables.Contains(executablePath))
-            return ValidateGitArguments(arguments);
-
-        // msiexec: only /i <path>.msi with safe flags
-        if (executablePath.Equals(MsiExecPath, StringComparison.OrdinalIgnoreCase))
-            return ValidateMsiExecArguments(arguments);
-
         return false;
     }
 
-    private static bool ValidateSystemArguments(ArgumentRule rule, string[] arguments)
+    /// <summary>
+    /// An absolute local path with no shell metacharacters and no ".." segments.
+    /// Backslashes are accepted only on Windows, where they are the separator.
+    /// UNC and device paths (\\server\share, \\?\C:\...) are rejected.
+    /// </summary>
+    private static bool IsSafeAbsolutePath(string path)
     {
-        if (arguments.Length < 1)
+        if (string.IsNullOrWhiteSpace(path))
             return false;
 
-        var action = arguments[0];
-        if (!rule.AllowedFirstArgs.Contains(action, StringComparer.Ordinal))
+        if (!Path.IsPathRooted(path))
             return false;
 
-        // Find the first non-flag argument (e.g. service name, package name).
-        // Flag arguments such as -y / --yes are allowed but not validated by the pattern.
-        for (int i = 1; i < arguments.Length; i++)
+        if (IsWindows)
         {
-            if (arguments[i].StartsWith('-'))
-                continue;   // skip short/long flags
-
-            if (!rule.ServiceNamePattern.IsMatch(arguments[i]))
+            if (path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal))
                 return false;
-
-            break;   // only the first positional arg needs to match the pattern
-        }
-
-        return true;
-    }
-
-    private static bool ValidateGitArguments(string[] arguments)
-    {
-        if (arguments.Length < 1) return false;
-
-        var verb = arguments[0];
-
-        switch (verb)
-        {
-            case "clone":
-                // Require exactly: clone <allowed-url> [<target-dir>]
-                if (arguments.Length < 2) return false;
-                if (!AllowedGitRepoUrls.Contains(arguments[1])) return false;
-                // Optional third argument is the target directory -- already checked for metacharacters
-                return true;
-
-            case "fetch":
-                // Allow: fetch (no extra args, or first non-flag arg must be allowed URL)
-                if (arguments.Length >= 2 && !arguments[1].StartsWith('-') &&
-                    !AllowedGitRepoUrls.Contains(arguments[1]))
-                    return false;
-                return true;
-
-            default:
+            if (PathMetacharRegex().IsMatch(path))
                 return false;
         }
-    }
-
-    private static bool ValidateMsiExecArguments(string[] arguments)
-    {
-        // Expected pattern: /i <installer.msi> [/quiet] [/norestart] [/passive]
-        if (arguments.Length < 2) return false;
-        if (!arguments[0].Equals("/i", StringComparison.OrdinalIgnoreCase)) return false;
-
-        var msiPath = arguments[1];
-        if (!msiPath.EndsWith(".msi", StringComparison.OrdinalIgnoreCase)) return false;
-        if (!Path.IsPathRooted(msiPath)) return false;
-
-        // Remaining arguments must all be known safe flags
-        for (int i = 2; i < arguments.Length; i++)
+        else if (ShellMetacharRegex().IsMatch(path))
         {
-            if (!AllowedMsiFlags.Contains(arguments[i]))
-                return false;
+            return false;
         }
 
-        return true;
+        // The path must name its target directly
+        return !path.Split('/', '\\').Contains("..");
     }
+
+    // Exactly a verb and a name: no flags (they were skipped unchecked before), nothing after the name
+    private static bool ValidateSystemArguments(ArgumentRule rule, string[] arguments) =>
+        arguments.Length == 2
+        && rule.AllowedFirstArgs.Contains(arguments[0], StringComparer.Ordinal)
+        && !arguments[1].StartsWith('-')
+        && rule.ServiceNamePattern.IsMatch(arguments[1]);
 
     /// <summary>
     /// When <see cref="AgentOptions.AllowedInstallRoots"/> is configured, verifies the
     /// executable path starts with one of the allowed roots.
     /// Returns true unconditionally when no roots are configured (development / permissive mode).
     /// </summary>
+    /// <summary>An emulator server or extraction tool (by file name), not a system program.</summary>
+    public static bool IsGameExecutable(string executablePath) =>
+        AllowedFileNames.Contains(Path.GetFileName(executablePath));
+
     private bool IsUnderAllowedRoot(string executablePath)
     {
         if (_allowedInstallRoots.Length == 0)

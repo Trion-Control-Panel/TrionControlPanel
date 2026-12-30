@@ -10,7 +10,12 @@ using Trion.Agent.Security;
 using Trion.Core.Logging;
 using Trion.Core.Setup;
 
-// -- Integrity check must run before any other code ---------------------------
+// -- Windows: the helper that sends Ctrl+C to a game server's console ----------
+// (ProcessKillHandler runs it as a child: attaching to another console would cost the agent its own)
+if (args is ["--ctrl-c", var target] && int.TryParse(target, out var targetPid))
+    return ConsoleCtrlC.Send(targetPid) ? 0 : 1;
+
+// -- Refuse to run elevated from files ordinary users can change -------------
 AgentIntegrityGuard.Check();
 
 // -- Host ----------------------------------------------------------------------
@@ -41,6 +46,10 @@ var host = Host.CreateDefaultBuilder(args)
         services.AddSingleton<ProcessLaunchHandler>();
         services.AddSingleton<ServiceControlHandler>();
         services.AddSingleton<ProcessKillHandler>();
+        services.AddSingleton<InfraPackageHandler>();
+        services.AddSingleton<FirewallHandler>();
+        services.AddSingleton<Fail2banHandler>();
+        services.AddSingleton<RepackBuildHandler>();
 
         // IPC
         services.AddSingleton<CommandDispatcher>();
@@ -49,3 +58,4 @@ var host = Host.CreateDefaultBuilder(args)
     .Build();
 
 await host.RunAsync();
+return 0;
