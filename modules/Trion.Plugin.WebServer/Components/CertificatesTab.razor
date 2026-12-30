@@ -1,0 +1,258 @@
+@* Certificates: the web server's TLS certificate -- self-signed, uploaded, or from
+   Let's Encrypt (renewed automatically). Any of them turns HTTPS on. *@
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+
+@if (!Infra.SupportsManagement)
+{
+    <MudAlert Severity="Severity.Info">@T("This needs a newer Trion Control Panel. Update it in Settings under Updates.")</MudAlert>
+    return;
+}
+
+<CardStack>
+
+<!-- Current certificate ------------------------------------------------------------ -->
+<SettingsCard Title="@T("Current certificate")"
+              Icon="@(_info?.Source == "none" ? Icons.Material.Filled.GppMaybe : Icons.Material.Filled.VerifiedUser)">
+    <Actions>
+        @if (_info is not null)
+        {
+            <MudChip T="string" Size="Size.Small" Color="@SourceColor(_info.Source)">@T(SourceText(_info.Source))</MudChip>
+        }
+    </Actions>
+    <ChildContent>
+    @if (_info is { Source: not "none" } c)
+    {
+        <MudSimpleTable Dense="true" Elevation="0">
+            <tbody>
+                <tr><td>@T("Names")</td><td>@string.Join(", ", c.Domains)</td></tr>
+                <tr><td>@T("Issued by")</td><td>@c.Issuer</td></tr>
+                <tr>
+                    <td>@T("Valid until")</td>
+                    <td>
+                        @c.NotAfter?.ToLocalTime().ToString("d")
+                        @if (c.NotAfter is { } end)
+                        {
+                            var days = (int)(end - DateTimeOffset.UtcNow).TotalDays;
+                            <MudText Inline="true" Typo="Typo.body2" Color="Color.Secondary"> (@(days >= 0 ? T("{0} days left", days) : T("expired")))</MudText>
+                        }
+                    </td>
+                </tr>
+                @if (c.AutoRenew)
+                {
+                    <tr><td>@T("Renewal")</td><td>@T("Automatic, 30 days before it expires ({0})", c.LetsEncryptEmail)</td></tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+    else
+    {
+        <MudText Typo="Typo.body2" Color="Color.Secondary">@T("No certificate yet. HTTPS needs one: pick one of the options below.")</MudText>
+    }
+    @if (_info?.LastError is { } err)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@T("Last attempt failed: {0}", err)</MudAlert>
+    }
+    </ChildContent>
+</SettingsCard>
+
+
+<SettingsCard Title="@T("Get a certificate")" Icon="@Icons.Material.Filled.Https"
+              Helper="@T("Any of these turns HTTPS on for the web server.")">
+<MudRadioGroup T="string" @bind-Value="_mode" aria-label="@T("How to get a certificate")" Class="mb-4">
+    @foreach (var (key, title, text) in Options)
+    {
+        <div class="mb-2">
+            <MudRadio T="string" Value="key" Color="Color.Primary"><b>@T(title)</b></MudRadio>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="ml-9">@T(text)</MudText>
+        </div>
+    }
+</MudRadioGroup>
+
+@switch (_mode)
+{
+    case "letsencrypt":
+
+        <MudText Typo="Typo.body2" Class="mb-3">
+            @T("A free certificate browsers trust, renewed automatically. The names must point to this server (DNS A/AAAA record), port 80 must reach it from the internet, and the web server must be running.")
+        </MudText>
+        <MudGrid Spacing="2">
+            <MudItem xs="12" md="6">
+                <MudTextField @bind-Value="_leDomains" Label="@T("Domain names")" Variant="Variant.Outlined"
+                              HelperText="@T("e.g. play.example.com, www.example.com")" />
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudTextField @bind-Value="_leEmail" Label="@T("E-mail")" Variant="Variant.Outlined" InputType="InputType.Email"
+                              HelperText="@T("Let's Encrypt writes here if renewal ever fails")" />
+            </MudItem>
+        </MudGrid>
+        <MudCheckBox T="bool" @bind-Value="_leStaging" Color="Color.Primary" Class="mt-1">
+            @T("Test first (Let's Encrypt staging: not trusted by browsers, but no rate limits)")
+        </MudCheckBox>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Public" Class="mt-2"
+                   Disabled="_busy" OnClick="RequestAsync">@T("Get certificate")</MudButton>
+    
+        break;
+    case "upload":
+
+        <MudText Typo="Typo.body2" Class="mb-3">
+            @T("Use a certificate you already have (PEM). Put the full chain in the certificate file: your certificate first, then the intermediates.")
+        </MudText>
+        <MudStack Row="true" Spacing="3" Wrap="Wrap.Wrap" Class="mb-2">
+            <MudFileUpload T="IBrowserFile" Accept=".pem,.crt,.cer" FilesChanged="f => ReadAsync(f, isKey: false)">
+                <CustomContent>
+                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Description" OnClick="@context.OpenFilePickerAsync">@(_certName ?? T("Choose certificate (.pem / .crt)"))</MudButton>
+                </CustomContent>
+            </MudFileUpload>
+            <MudFileUpload T="IBrowserFile" Accept=".pem,.key" FilesChanged="f => ReadAsync(f, isKey: true)">
+                <CustomContent>
+                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Key" OnClick="@context.OpenFilePickerAsync">@(_keyName ?? T("Choose private key (.pem / .key)"))</MudButton>
+                </CustomContent>
+            </MudFileUpload>
+        </MudStack>
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
+            @T("The key must not be password-protected. It is stored on this server only.")
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Check"
+                   Disabled="@(_busy || _certPem is null || _keyPem is null)" OnClick="UploadAsync">@T("Use this certificate")</MudButton>
+    
+        break;
+    default:
+
+        <MudText Typo="Typo.body2" Class="mb-3">
+            @T("Encrypts the connection, but browsers warn that they do not trust it. Good for a LAN or for testing.")
+        </MudText>
+        <MudGrid Spacing="2">
+            <MudItem xs="12" md="6">
+                <MudTextField @bind-Value="_ssDomains" Label="@T("Names and IP addresses")" Variant="Variant.Outlined"
+                              HelperText="@T("e.g. localhost, 192.168.1.20, myserver.lan")" />
+            </MudItem>
+        </MudGrid>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Lock" Class="mt-3"
+                   Disabled="_busy" OnClick="SelfSignedAsync">@T("Create certificate")</MudButton>
+    
+        break;
+}
+
+@if (_busy)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-3" />
+    @if (!string.IsNullOrWhiteSpace(_progress))
+    {
+        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-1">@_progress</MudText>
+    }
+}
+</SettingsCard>
+
+</CardStack>
+
+@code {
+    // Titles and texts are English here and go through T(...) where they are drawn
+    private static readonly (string Key, string Title, string Text)[] Options =
+    [
+        ("letsencrypt", "Let's Encrypt", "Free, trusted by browsers, renewed automatically."),
+        ("upload",      "Upload my own", "A certificate you already have (PEM)."),
+        ("selfsigned",  "Self-signed",   "Encrypted, but browsers warn. LAN or testing."),
+    ];
+
+    private string _mode = "letsencrypt";
+    private CertificateInfo? _info;
+    private string  _leDomains = "", _leEmail = "", _ssDomains = "localhost";
+    private bool    _leStaging, _busy;
+    private string? _certPem, _keyPem, _certName, _keyName, _progress;
+
+    protected override void OnInitialized()
+    {
+        if (!Infra.SupportsManagement) return;
+        Refresh();
+        if (_info is { Source: "letsencrypt" } le)
+        {
+            _leDomains = string.Join(", ", le.Domains);
+            _leEmail   = le.LetsEncryptEmail ?? "";
+        }
+        else if (_info is { Domains.Count: > 0 } c) _ssDomains = string.Join(", ", c.Domains);
+        Infra.ProgressChanged += OnProgress;
+        WhenDisposed(() => Infra.ProgressChanged -= OnProgress);
+    }
+
+    private void Refresh() => _info = Infra.GetCertificate();
+
+    // Let's Encrypt reports its steps through the status message of the web server
+    private void OnProgress(InfraService s) => InvokeAsync(() =>
+    {
+        if (s == InfraService.WebServer && _busy)
+            _progress = Infra.GetStatuses().FirstOrDefault(x => x.Service == InfraService.WebServer)?.LastMessage ?? _progress;
+        StateHasChanged();
+    });
+
+    private Task RequestAsync() => RunAsync(T("Certificate installed. HTTPS is on."), ct =>
+        Infra.RequestLetsEncryptCertificateAsync(Split(_leDomains), _leEmail.Trim(), _leStaging, ct));
+
+    private Task SelfSignedAsync() => RunAsync(T("Self-signed certificate created. HTTPS is on."), ct =>
+        Infra.CreateSelfSignedCertificateAsync(Split(_ssDomains), ct));
+
+    private Task UploadAsync() => RunAsync(T("Certificate installed. HTTPS is on."), ct =>
+        Infra.UploadCertificateAsync(_certPem!, _keyPem!, ct));
+
+    private async Task ReadAsync(IBrowserFile? file, bool isKey)
+    {
+        if (file is null) return;
+        try
+        {
+            using var reader = new StreamReader(file.OpenReadStream(maxAllowedSize: 64_000));
+            var text = await reader.ReadToEndAsync();
+            if (!text.Contains("-----BEGIN", StringComparison.Ordinal))
+            {
+                Snackbar.Add(T("{0} is not a PEM file.", file.Name), Severity.Warning);
+                return;
+            }
+            if (isKey) (_keyPem, _keyName) = (text, file.Name);
+            else       (_certPem, _certName) = (text, file.Name);
+        }
+        catch (IOException ex)
+        {
+            Snackbar.Add(T("Could not read {0}: {1}", file.Name, ex.Message), Severity.Error);
+        }
+    }
+
+    private async Task RunAsync(string done, Func<CancellationToken, Task<CertificateInfo>> op)
+    {
+        _busy = true;
+        _progress = null;
+        StateHasChanged();
+        try
+        {
+            _info = await op(Disposing);
+            Snackbar.Add(done, Severity.Success);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
+            Refresh();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static IReadOnlyList<string> Split(string s) =>
+        s.Split([',', ' ', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static string SourceText(string source) => source switch
+    {
+        "letsencrypt" => "Let's Encrypt",
+        "uploaded"    => "Uploaded",
+        "self-signed" => "Self-signed",
+        _             => "None",
+    };
+
+    private static Color SourceColor(string source) => source switch
+    {
+        "letsencrypt" or "uploaded" => Color.Success,
+        "self-signed"               => Color.Info,
+        _                           => Color.Warning,
+    };
+}

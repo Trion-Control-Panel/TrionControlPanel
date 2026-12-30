@@ -1,0 +1,48 @@
+@* A list of characters: name in its class's colour, level, race, class, faction. *@
+@inherits SitePage
+@if (Characters.Count == 0)
+{
+    <p class="empty">@(Empty ?? T("Nobody here yet."))</p>
+}
+else
+{
+    <div class="table-scroll">
+        <table class="chars">
+            <thead>
+                <tr>
+                    @if (Ranked) { <th class="num">#</th> }
+                    <th>@T("Name")</th>
+                    <th class="num">@T("Level")</th>
+                    <th>@T("Race")</th>
+                    <th>@T("Class")</th>
+                    @if (ShowOnline) { <th>@T("State")</th> }
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < Characters.Count; i++)
+                {
+                    var c = Characters[i];
+                    <tr>
+                        @if (Ranked) { <td class="num rank">@(i + 1)</td> }
+                        <td><span class="name class-@(c.Class)">@c.Name</span></td>
+                        <td class="num">@c.Level</td>
+                        <td><span class="faction @WowNames.Faction(c.Race)">@T(WowNames.Race(c.Race))</span></td>
+                        <td>@T(WowNames.Class(c.Class))</td>
+                        @if (ShowOnline)
+                        {
+                            <td><span class="state @(c.Online ? "in" : "")">@(c.Online ? T("In the world") : T("Offline"))</span></td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<GameCharacter> Characters { get; set; } = [];
+    /// <summary>What stands in place of an empty list, already in the visitor's language.</summary>
+    [Parameter] public string? Empty { get; set; }
+    [Parameter] public bool Ranked { get; set; }
+    [Parameter] public bool ShowOnline { get; set; }
+}

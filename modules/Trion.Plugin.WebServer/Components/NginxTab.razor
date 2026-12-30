@@ -1,0 +1,244 @@
+@* nginx: everything Trion writes into the site's nginx configuration. Host names, ports and HTTPS, what happens
+   to addresses (rewrites, redirects, paths handed to another program), security and speed. One Save for the page. *@
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+
+@if (!Infra.SupportsManagement)
+{
+    <MudAlert Severity="Severity.Info">@T("This needs a newer Trion Control Panel. Update it in Settings under Updates.")</MudAlert>
+    return;
+}
+
+<CardStack>
+    <SettingsCard Title="@T("Site")" Icon="@Icons.Material.Filled.Language"
+                  Helper="@T("The certificate for HTTPS is set on the Certificates page.")">
+        <MudGrid Spacing="2">
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_basic.ServerName" Label="@T("Host names")" Variant="Variant.Outlined"
+                              HelperText="@T("e.g. play.example.com www.example.com. Empty: localhost")" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_web.HttpPort" Label="@T("HTTP port")" Variant="Variant.Outlined" Min="1" Max="65535"
+                                 HelperText="@T("Not Trion's own port")" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudSwitch T="bool" @bind-Value="_web.EnableHttps" Color="Color.Primary" Label="HTTPS" Class="mt-3" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_web.HttpsPort" Label="@T("HTTPS port")" Variant="Variant.Outlined" Min="1" Max="65535"
+                                 Disabled="@(!_web.EnableHttps)" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudNumericField T="int" @bind-Value="_basic.ClientMaxBodyMb" Label="@T("Largest upload (MB)")" Variant="Variant.Outlined"
+                                 Min="1" Max="4096" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" @bind-Value="_basic.Gzip" Color="Color.Primary" Label="@T("Compress responses (gzip)")" Class="mt-3" />
+            </MudItem>
+        </MudGrid>
+    </SettingsCard>
+
+    @if (_supported)
+    {
+        <SettingsCard Title="@T("Addresses")" Icon="@Icons.Material.Filled.AltRoute"
+                      Helper="@T("What happens to an address that is not a file in the web root. While the game website is on, it answers those instead.")">
+            <MudRadioGroup T="string" @bind-Value="_site.UrlMode">
+                <MudRadio T="string" Value="@NginxUrlModes.Php" Color="Color.Primary">@T("Hand it to index.php (WordPress, Laravel, most PHP applications)")</MudRadio>
+                <MudRadio T="string" Value="@NginxUrlModes.Spa" Color="Color.Primary">@T("Hand it to index.html (a single-page application)")</MudRadio>
+                <MudRadio T="string" Value="@NginxUrlModes.Static" Color="Color.Primary">@T("Answer \"not found\" (files and folders only)")</MudRadio>
+            </MudRadioGroup>
+            <MudGrid Spacing="2" Class="mt-2">
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_site.IndexFiles" Label="@T("Start files of a folder")" Variant="Variant.Outlined"
+                                  HelperText="@T("Tried in this order, separated by spaces")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_site.NotFoundPage" Label="@T("Page for \"not found\"")" Variant="Variant.Outlined"
+                                  HelperText="@T("A page of the site, e.g. /404.html. Empty: nginx's own")" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_site.DirectoryListing" Color="Color.Primary"
+                               Label="@T("List a folder's files when it has no start file")" />
+                </MudItem>
+            </MudGrid>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Rewrites and redirects")" Icon="@Icons.Material.Filled.SwapHoriz"
+                      Helper="@T("Checked in this order, before anything else. The pattern is a regular expression; $1, $2 in the new address are its groups.")">
+            @if (_site.Rewrites.Count == 0)
+            {
+                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                    @T("No rules. Example: the pattern ^/old/(.*)$ with the new address /new/$1 moves everything under /old/.")
+                </MudText>
+            }
+            @foreach (var rule in _site.Rewrites)
+            {
+                <MudGrid Spacing="2" Class="mb-1">
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="rule.Pattern" Label="@T("Pattern")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudTextField @bind-Value="rule.Target" Label="@T("New address")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="10" sm="3">
+                        <MudSelect T="string" @bind-Value="rule.Kind" Label="@T("How")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem T="string" Value="@("rewrite")">@T("Rewrite (address stays)")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("redirect")">@T("Redirect for now (302)")</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("permanent")">@T("Redirect for good (301)")</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="2" sm="1">
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" aria-label="@T("Remove this rule")" OnClick="@(() => _site.Rewrites.Remove(rule))" />
+                    </MudItem>
+                </MudGrid>
+            }
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Class="mt-2"
+                       OnClick="@(() => _site.Rewrites.Add(new NginxRewrite()))">@T("Add a rule")</MudButton>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Paths answered by another program")" Icon="@Icons.Material.Filled.CallSplit"
+                      Helper="@T("nginx hands everything under a path to a program that listens elsewhere, e.g. /api/ to http://127.0.0.1:3000. The program's address is written in numbers.")">
+            @foreach (var proxy in _site.Proxies)
+            {
+                <MudGrid Spacing="2" Class="mb-1">
+                    <MudItem xs="12" sm="3">
+                        <MudTextField @bind-Value="proxy.Path" Label="@T("Path")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="12" sm="5">
+                        <MudTextField @bind-Value="proxy.Target" Label="@T("Address of the program")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="10" sm="3">
+                        <MudSwitch T="bool" @bind-Value="proxy.WebSockets" Color="Color.Primary" Label="WebSockets" />
+                    </MudItem>
+                    <MudItem xs="2" sm="1">
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" aria-label="@T("Remove this path")" OnClick="@(() => _site.Proxies.Remove(proxy))" />
+                    </MudItem>
+                </MudGrid>
+            }
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Class="mt-2"
+                       OnClick="@(() => _site.Proxies.Add(new NginxProxy()))">@T("Add a path")</MudButton>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Security")" Icon="@Icons.Material.Filled.Shield">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_site.HideVersion" Color="Color.Primary" Label="@T("Do not tell visitors the nginx version")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_site.BlockHiddenFiles" Color="Color.Primary" Label="@T("Refuse hidden files (.git, .env, .htaccess)")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_site.NoSniff" Color="Color.Primary" Label="@T("Browsers keep to the file type sent (nosniff)")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @bind-Value="_site.FrameOptions" Label="@T("Other sites may show this one in a frame")" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("")">@T("Yes")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("SAMEORIGIN")">@T("Only this site itself")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("DENY")">@T("Nobody")</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @bind-Value="_site.ReferrerPolicy" Label="@T("What links tell other sites (Referrer-Policy)")" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("")">@T("The browser's own rule")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("strict-origin-when-cross-origin")">@T("Only this site's name")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("same-origin")">@T("Nothing to other sites")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("no-referrer")">@T("Nothing at all")</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_site.HstsDays" Label="@T("HTTPS only, for days (HSTS)")" Variant="Variant.Outlined" Min="0" Max="730"
+                                     Disabled="@(!_web.EnableHttps)" HelperText="@T("0: off. Browsers then refuse plain HTTP for that long")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_site.RequestsPerSecond" Label="@T("Requests a second per address")" Variant="Variant.Outlined" Min="0" Max="10000"
+                                     HelperText="@T("0: no limit. Short bursts of twice that pass")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudTextField @bind-Value="_blocked" Label="@T("Blocked addresses")" Variant="Variant.Outlined" Lines="3"
+                                  HelperText="@T("One per line: an address or a network (203.0.113.7, 198.51.100.0/24)")" />
+                </MudItem>
+            </MudGrid>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Speed and limits")" Icon="@Icons.Material.Filled.Speed">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_site.StaticCacheDays" Label="@T("Browser cache (days)")" Variant="Variant.Outlined" Min="0" Max="365"
+                                     HelperText="@T("Images, styles, scripts, fonts. 0: off")" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_site.KeepAliveSeconds" Label="@T("Keep connections (s)")" Variant="Variant.Outlined" Min="0" Max="3600" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_site.PhpTimeoutSeconds" Label="@T("Wait for PHP (s)")" Variant="Variant.Outlined" Min="5" Max="86400" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_site.UploadTimeoutSeconds" Label="@T("Wait for an upload (s)")" Variant="Variant.Outlined" Min="5" Max="3600" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_site.AccessLog" Color="Color.Primary" Label="@T("Write the access log (every request)")" />
+                </MudItem>
+            </MudGrid>
+        </SettingsCard>
+    }
+
+    <MudStack Row="true" Spacing="2">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy"
+                   OnClick="SaveAsync">@T("Save")</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt" Disabled="Busy"
+                   OnClick="RestartAsync">@T("Restart web server")</MudButton>
+    </MudStack>
+</CardStack>
+
+@code {
+    private WebForm          _web   = new();
+    private BasicForm        _basic = new();
+    private NginxSiteOptions _site  = new();
+    private string           _blocked = "";
+    private bool             _supported;
+
+    protected override void OnInitialized()
+    {
+        if (!Infra.SupportsManagement) return;
+        var w = Infra.GetWebServerSettings();
+        _web = new WebForm { HttpPort = w.HttpPort, EnableHttps = w.EnableHttps, HttpsPort = w.HttpsPort, CertPath = w.CertPath, KeyPath = w.KeyPath };
+        var o = Infra.GetWebServerOptions();
+        _basic = new BasicForm { ServerName = o.ServerName, ClientMaxBodyMb = o.ClientMaxBodyMb, Gzip = o.Gzip };
+        _supported = Infra.SupportsSiteOptions;
+        if (_supported)
+        {
+            _site    = Infra.GetNginxSiteOptions();
+            _blocked = string.Join('\n', _site.BlockedAddresses);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        var saved = await RunAsync(async () =>
+        {
+            if (_supported)
+            {
+                // Rows left empty are rows nobody filled in
+                _site.Rewrites.RemoveAll(r => string.IsNullOrWhiteSpace(r.Pattern) && string.IsNullOrWhiteSpace(r.Target));
+                _site.Proxies.RemoveAll(p => string.IsNullOrWhiteSpace(p.Path) && string.IsNullOrWhiteSpace(p.Target));
+                _site.BlockedAddresses = [.. _blocked.Split(['\n', '\r', ',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+                // First, since it is the one that can refuse a value
+                await Infra.SaveNginxSiteOptionsAsync(_site, Disposing);
+            }
+            await Infra.SaveWebServerSettingsAsync(new WebServerSettings(_web.HttpPort, _web.EnableHttps, _web.HttpsPort, _web.CertPath, _web.KeyPath), Disposing);
+            await Infra.SaveWebServerOptionsAsync(new WebServerOptions(_basic.ServerName, _basic.ClientMaxBodyMb, _basic.Gzip), Disposing);
+        }, ex => Snackbar.Add(T("Could not save: {0}", ex.Message), Severity.Error));
+        if (saved) Snackbar.Add(T("nginx settings saved. Restart the web server to apply."), Severity.Success);
+    }
+
+    private async Task RestartAsync()
+    {
+        if (await RunAsync(() => Infra.RestartAsync(InfraService.WebServer), ex => Snackbar.Add(T("Restart failed: {0}", ex.Message), Severity.Error)))
+            Snackbar.Add(T("Web server restarted."), Severity.Success);
+    }
+
+    private sealed class WebForm   { public int HttpPort { get; set; } = 80; public bool EnableHttps { get; set; } public int HttpsPort { get; set; } = 443; public string CertPath { get; set; } = ""; public string KeyPath { get; set; } = ""; }
+    private sealed class BasicForm { public string ServerName { get; set; } = "localhost"; public int ClientMaxBodyMb { get; set; } = 32; public bool Gzip { get; set; } = true; }
+}

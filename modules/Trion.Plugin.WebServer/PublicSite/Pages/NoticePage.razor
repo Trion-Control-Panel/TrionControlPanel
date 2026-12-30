@@ -1,0 +1,15 @@
+@* One message and a way back: not found, the realm's databases do not answer, no server yet. Heading and Text
+   come from the endpoints, already in the visitor's language. *@
+@inherits SitePage
+<SiteLayout Frame="Frame" Heading="@Heading">
+    <section class="card">
+        <h1>@Heading</h1>
+        <p class="lead">@Text</p>
+        <p class="below"><a href="/">@T("Back to the start page")</a></p>
+    </section>
+</SiteLayout>
+
+@code {
+    [Parameter, EditorRequired] public string Heading { get; set; } = "";
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+}

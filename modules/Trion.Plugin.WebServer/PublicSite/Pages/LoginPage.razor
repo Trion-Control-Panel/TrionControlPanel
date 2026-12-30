@@ -1,0 +1,38 @@
+@inherits SitePage
+<SiteLayout Frame="Frame" Heading="@T("Sign in")" Current="login">
+    <section class="card split">
+        <div class="card-side">
+            <p class="eyebrow">@Frame.Title</p>
+            <h2>@T("Welcome back")</h2>
+            <ul class="ticks">
+                <li>@T("Your characters at a glance")</li>
+                <li>@T("Change the game's password")</li>
+            </ul>
+        </div>
+        <div class="card-main">
+        <h1>@T("Sign in")</h1>
+        <p class="lead">@T("With your game account.")</p>
+        @if (Model.Error is not null)
+        {
+            <p class="alert" role="alert">@Model.Error</p>
+        }
+        <form method="post" action="/login" autocomplete="on">
+            <input type="hidden" name="_csrf" value="@Frame.Csrf" />
+            <label for="login">@(Frame.ByEmail ? T("E-mail") : T("Account name"))</label>
+            <input id="login" name="login" type="@(Frame.ByEmail ? "email" : "text")" value="@Model.Login" required maxlength="64"
+                   autocomplete="username" autocapitalize="none" spellcheck="false" />
+            <label for="password">@T("Password")</label>
+            <input id="password" name="password" type="password" required maxlength="128" autocomplete="current-password" />
+            <button type="submit" class="button wide">@T("Sign in")</button>
+        </form>
+        @if (Frame.RegistrationOpen)
+        {
+            <p class="below">@T("No account yet?") <a href="/register">@T("Create one")</a></p>
+        }
+        </div>
+    </section>
+</SiteLayout>
+
+@code {
+    [Parameter, EditorRequired] public LoginModel Model { get; set; } = default!;
+}

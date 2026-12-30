@@ -1,0 +1,222 @@
+@* PHP: everything Trion writes into php.ini. Limits, errors, sessions, security, OPcache, extensions, and any
+   other setting by name. One Save for the page; a restart of the web server applies it. *@
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+
+@if (!Infra.SupportsManagement)
+{
+    <MudAlert Severity="Severity.Info">@T("This needs a newer Trion Control Panel. Update it in Settings under Updates.")</MudAlert>
+    return;
+}
+
+<CardStack>
+    <SettingsCard Title="@T("Limits")" Icon="@Icons.Material.Filled.Tune" Helper="@T("How much a PHP page may use, and how large what visitors send may be.")">
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="6" md="3">
+                <MudNumericField T="int" @bind-Value="_php.MemoryLimitMb" Label="@T("Memory per page (MB)")" Variant="Variant.Outlined" Min="16" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudNumericField T="int" @bind-Value="_php.MaxExecutionSeconds" Label="@T("Run time (s)")" Variant="Variant.Outlined"
+                                 Min="0" HelperText="@T("0 = no limit")" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudNumericField T="int" @bind-Value="_php.UploadMaxMb" Label="@T("Largest file (MB)")" Variant="Variant.Outlined" Min="1" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudTextField @bind-Value="_php.TimeZone" Label="@T("Time zone")" Variant="Variant.Outlined" HelperText="@T("e.g. Europe/Berlin")" />
+            </MudItem>
+            @if (_supported)
+            {
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_ini.PostMaxMb" Label="@T("Largest form (MB)")" Variant="Variant.Outlined" Min="0" Max="8192"
+                                     HelperText="@T("With its files. 0: as the largest file")" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_ini.MaxFileUploads" Label="@T("Files per form")" Variant="Variant.Outlined" Min="1" Max="1000" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_ini.MaxInputVars" Label="@T("Fields per form")" Variant="Variant.Outlined" Min="100" Max="1000000" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_ini.MaxInputTimeSeconds" Label="@T("Time to receive a form (s)")" Variant="Variant.Outlined" Min="-1" Max="86400"
+                                     HelperText="@T("-1 = no limit")" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_ini.SocketTimeoutSeconds" Label="@T("Wait for other servers (s)")" Variant="Variant.Outlined" Min="1" Max="3600" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="9">
+                    <MudSwitch T="bool" @bind-Value="_ini.FileUploads" Color="Color.Primary" Label="@T("Visitors can upload files")" Class="mt-3" />
+                </MudItem>
+            }
+        </MudGrid>
+    </SettingsCard>
+
+    @if (_supported)
+    {
+        <SettingsCard Title="@T("Errors")" Icon="@Icons.Material.Filled.BugReport"
+                      Helper="@T("Showing errors on the page helps while building a site and tells visitors too much on a live one.")">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @bind-Value="_ini.ErrorLevel" Label="@T("What counts as worth reporting")" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("all")">@T("Everything")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("default")">@T("Everything but notes about outdated code")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("production")">@T("Warnings and errors")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("errors")">@T("Errors only")</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudSwitch T="bool" @bind-Value="_ini.DisplayErrors" Color="Color.Warning" Label="@T("Show them on the page")" Class="mt-3" />
+                </MudItem>
+                <MudItem xs="12" sm="3">
+                    <MudSwitch T="bool" @bind-Value="_ini.LogErrors" Color="Color.Primary" Label="@T("Write them to the log")" Class="mt-3" />
+                </MudItem>
+            </MudGrid>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Sessions")" Icon="@Icons.Material.Filled.Badge" Helper="@T("How long a visitor stays signed in to a PHP site, and how its cookie is protected.")">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6" md="3">
+                    <MudNumericField T="int" @bind-Value="_ini.SessionMinutes" Label="@T("Kept without activity (min)")" Variant="Variant.Outlined" Min="1" Max="525600" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudSelect T="string" @bind-Value="_ini.SessionSameSite" Label="@T("Sent from other sites")" Variant="Variant.Outlined">
+                        <MudSelectItem T="string" Value="@("Lax")">@T("On links only (Lax)")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("Strict")">@T("Never (Strict)")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("None")">@T("Always (None, needs HTTPS)")</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("")">@T("Not set")</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudSwitch T="bool" @bind-Value="_ini.SessionCookieHttpOnly" Color="Color.Primary" Label="@T("Hidden from scripts")" Class="mt-3" />
+                </MudItem>
+                <MudItem xs="12" sm="6" md="3">
+                    <MudSwitch T="bool" @bind-Value="_ini.SessionCookieSecure" Color="Color.Primary" Label="@T("Over HTTPS only")" Class="mt-3" />
+                </MudItem>
+            </MudGrid>
+        </SettingsCard>
+
+        <SettingsCard Title="@T("Security")" Icon="@Icons.Material.Filled.Shield">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_ini.ExposePhp" Color="Color.Warning" Label="@T("Tell visitors the PHP version")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_ini.AllowUrlFopen" Color="Color.Primary" Label="@T("PHP may open web addresses like files")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_ini.BlockShellFunctions" Color="Color.Primary" Label="@T("PHP may not start programs (exec, system, ...)")" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSwitch T="bool" @bind-Value="_ini.ShortOpenTag" Color="Color.Primary" Label="@T("Short tags (<? instead of <?php)")" />
+                </MudItem>
+            </MudGrid>
+        </SettingsCard>
+
+        <SettingsCard Title="OPcache" Icon="@Icons.Material.Filled.Bolt" Helper="@T("Keeps compiled pages in memory, so PHP does not read and compile them for every request.")">
+            <MudGrid Spacing="2">
+                <MudItem xs="12" sm="4">
+                    <MudSwitch T="bool" @bind-Value="_ini.OpCache" Color="Color.Primary" Label="@T("Use OPcache")" Class="mt-3" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="int" @bind-Value="_ini.OpCacheMemoryMb" Label="@T("Memory (MB)")" Variant="Variant.Outlined" Min="8" Max="4096"
+                                     Disabled="@(!_ini.OpCache)" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudSwitch T="bool" @bind-Value="_ini.OpCacheCheckFiles" Color="Color.Primary" Label="@T("Notice changed files")" Class="mt-3" Disabled="@(!_ini.OpCache)" />
+                </MudItem>
+            </MudGrid>
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-1">
+                @T("With \"Notice changed files\" off PHP is a little faster, but a changed page only shows after the web server is restarted.")
+            </MudText>
+        </SettingsCard>
+    }
+
+    <SettingsCard Title="@T("Extensions")" Icon="@Icons.Material.Filled.Extension"
+                  Helper="@T("mysqli and pdo_mysql let PHP sites (CMS, account pages) talk to MySQL. On Linux missing extensions are installed as packages.")">
+        <div class="d-flex flex-wrap gap-1">
+            @foreach (var ext in PhpExtensionCatalog.All)
+            {
+                var on = _php.Extensions.Contains(ext);
+                <MudChip T="string" Value="ext" Variant="@(on ? Variant.Filled : Variant.Outlined)"
+                         Color="@(on ? Color.Primary : Color.Default)" OnClick="() => ToggleExtension(ext)"
+                         Icon="@(on ? Icons.Material.Filled.Check : null)">@ext</MudChip>
+            }
+        </div>
+    </SettingsCard>
+
+    @if (_supported)
+    {
+        <SettingsCard Title="@T("Other settings")" Icon="@Icons.Material.Filled.ListAlt"
+                      Helper="@T("Any other php.ini setting by its name, e.g. session.name or mysqli.reconnect. Settings that name a file, a folder or an extension are not taken here.")">
+            @foreach (var line in _ini.Other)
+            {
+                <MudGrid Spacing="2" Class="mb-1">
+                    <MudItem xs="12" sm="5">
+                        <MudTextField @bind-Value="line.Name" Label="@T("Setting")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="10" sm="6">
+                        <MudTextField @bind-Value="line.Value" Label="@T("Value")" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudItem>
+                    <MudItem xs="2" sm="1">
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" aria-label="@T("Remove this setting")" OnClick="@(() => _ini.Other.Remove(line))" />
+                    </MudItem>
+                </MudGrid>
+            }
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" Class="mt-2"
+                       OnClick="@(() => _ini.Other.Add(new PhpIniLine()))">@T("Add a setting")</MudButton>
+        </SettingsCard>
+    }
+
+    <MudStack Row="true" Spacing="2">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy"
+                   OnClick="SaveAsync">@T("Save")</MudButton>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt" Disabled="Busy"
+                   OnClick="RestartAsync">@T("Restart web server")</MudButton>
+    </MudStack>
+</CardStack>
+
+@code {
+    private PhpForm       _php = new();
+    private PhpIniOptions _ini = new();
+    private bool          _supported;
+
+    protected override void OnInitialized()
+    {
+        if (!Infra.SupportsManagement) return;
+        var p = Infra.GetPhpOptions();
+        _php = new PhpForm { MemoryLimitMb = p.MemoryLimitMb, UploadMaxMb = p.UploadMaxMb, MaxExecutionSeconds = p.MaxExecutionSeconds,
+                             TimeZone = p.TimeZone, Extensions = [.. p.Extensions] };
+        _supported = Infra.SupportsSiteOptions;
+        if (_supported) _ini = Infra.GetPhpIniOptions();
+    }
+
+    private void ToggleExtension(string ext)
+    {
+        if (!_php.Extensions.Remove(ext)) _php.Extensions.Add(ext);
+    }
+
+    private async Task SaveAsync()
+    {
+        var saved = await RunAsync(async () =>
+        {
+            if (_supported)
+            {
+                _ini.Other.RemoveAll(l => string.IsNullOrWhiteSpace(l.Name) && string.IsNullOrWhiteSpace(l.Value));
+                // First, since it is the one that can refuse a value
+                await Infra.SavePhpIniOptionsAsync(_ini, Disposing);
+            }
+            await Infra.SavePhpOptionsAsync(new PhpOptions(_php.MemoryLimitMb, _php.UploadMaxMb, _php.MaxExecutionSeconds, _php.TimeZone, _php.Extensions), Disposing);
+        }, ex => Snackbar.Add(T("Could not save: {0}", ex.Message), Severity.Error));
+        if (saved) Snackbar.Add(T("PHP settings saved. Restart the web server to apply."), Severity.Success);
+    }
+
+    private async Task RestartAsync()
+    {
+        if (await RunAsync(() => Infra.RestartAsync(InfraService.WebServer), ex => Snackbar.Add(T("Restart failed: {0}", ex.Message), Severity.Error)))
+            Snackbar.Add(T("Web server restarted."), Severity.Success);
+    }
+
+    private sealed class PhpForm { public int MemoryLimitMb { get; set; } = 128; public int UploadMaxMb { get; set; } = 32; public int MaxExecutionSeconds { get; set; } = 30; public string TimeZone { get; set; } = "UTC"; public List<string> Extensions { get; set; } = []; }
+}

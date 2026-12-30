@@ -1,0 +1,116 @@
+@inherits SitePage
+<SiteLayout Frame="Frame" Current="home" Index="true">
+    <section class="hero">
+            <p class="eyebrow">@(Frame.ExpansionName.Length > 0 ? Frame.ExpansionName : T("Private realm"))</p>
+            <h1>@Model.Realm.Name</h1>
+            <p class="status @(Model.Realm.Online ? "up" : "down")">
+                <span class="dot" aria-hidden="true"></span>
+                @(Model.Realm.Online ? T("The realm is online") : T("The realm is offline right now"))
+            </p>
+            @if (Model.Welcome.Length > 0)
+            {
+                <p class="welcome">@Model.Welcome</p>
+            }
+            <div class="actions">
+                @if (Frame.User is not null)
+                {
+                    <a class="button" href="/account">@T("Your account")</a>
+                }
+                else if (Frame.RegistrationOpen)
+                {
+                    <a class="button" href="/register">@T("Create an account")</a>
+                    <a class="button ghost" href="/login">@T("Sign in")</a>
+                }
+                else
+                {
+                    <a class="button" href="/login">@T("Sign in")</a>
+                }
+            </div>
+    </section>
+
+    <section class="realm" aria-label="@T("How to connect")">
+        <div class="plate connect">
+            <p class="connect-label">@(Model.SetPortal ? "Portal" : "Realmlist")</p>
+            <p class="connect-line"><code>@(Model.SetPortal ? $"SET portal \"{Model.Address}\"" : $"set realmlist {Model.Address}")</code></p>
+        </div>
+        @* The realm's numbers, each under a small drawing of its own *@
+        <dl class="plate stats">
+            @if (Model.ClientVersion.Length > 0)
+            {
+                <div class="stat">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 5-3.400 8.300-8 9-4.600-.700-8-4-8-9V6z" /><path d="M12 8v8M8.500 12h7" /></svg>
+                    <dt>@T("Game version")</dt><dd>@Model.ClientVersion</dd>
+                </div>
+            }
+            <div class="stat">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4l11 11M20 4L9 15M6.500 13.500l-3 3 4 4 3-3M17.500 13.500l3 3-4 4-3-3" /></svg>
+                <dt>@T("Playing now")</dt><dd>@Model.Realm.PlayersOnline</dd>
+            </div>
+            <div class="stat">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.400 3.600-8 8-8s8 3.600 8 8" /></svg>
+                <dt>@T("Accounts")</dt><dd>@Model.Realm.Accounts</dd>
+            </div>
+            <div class="stat">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.500" /><path d="M2 20c0-3.900 3.100-7 7-7s7 3.100 7 7" /><path d="M16 4.800a3.500 3.500 0 0 1 0 6.400M18.500 13.600c2.100 1.200 3.500 3.600 3.500 6.400" /></svg>
+                <dt>@T("Characters")</dt><dd>@Model.Realm.Characters</dd>
+            </div>
+        </dl>
+    </section>
+
+
+    <section class="howto">
+        <h2 class="title">@T("How to play here")</h2>
+        <ol class="steps">
+            <li>
+                <h3>@T("Create an account")</h3>
+                @if (Frame.RegistrationOpen)
+                {
+                    <p>@Html("On {0}the account page{1}. It is the name and password you sign in to the game with.", RegisterLink, "</a>")</p>
+                }
+                else
+                {
+                    <p>@T("New accounts are closed at the moment. Ask the realm's owner for one.")</p>
+                }
+            </li>
+            <li>
+                <h3>@T("Use the right game client")</h3>
+                @if (Model.ClientVersion.Length > 0)
+                {
+                    <p>@T("World of Warcraft {0} ({1}). Your own copy of the game: this site has no download of it.", Model.ClientVersion, Frame.ExpansionName)</p>
+                }
+                else
+                {
+                    <p>@T("The World of Warcraft version this realm runs. Your own copy of the game: this site has no download of it.")</p>
+                }
+            </li>
+            <li>
+                <h3>@T("Point the client to this realm")</h3>
+                @if (Model.SetPortal)
+                {
+                    <p>@Html("In the game folder, open {0} and set the line shown above.", ConfigFile)</p>
+                }
+                else
+                {
+                    <p>@Html("In the game folder, open {0} (in {1}; from Cataclysm on the line is in {2}) and replace what is there with the line shown above.",
+                             RealmlistFile, LanguageFolder, ConfigFile)</p>
+                }
+            </li>
+            <li>
+                <h3>@T("Start the game and sign in")</h3>
+                <p>@(Frame.ByEmail ? T("With the e-mail address and password you chose.") : T("With the account name and password you chose."))</p>
+            </li>
+        </ol>
+    </section>
+</SiteLayout>
+
+@code {
+    [Parameter, EditorRequired] public HomeModel Model { get; set; } = default!;
+
+    // The markup that stands inside the translated sentences (Html)
+    private const string RegisterLink  = "<a href=\"/register\">";
+    private const string ConfigFile    = "<code>WTF/Config.wtf</code>";
+    private const string RealmlistFile = "<code>realmlist.wtf</code>";
+
+    // "Data/<your language>/", with the words in the visitor's language
+    private string LanguageFolder => $"<code>Data/&lt;{System.Net.WebUtility.HtmlEncode(T("your language"))}&gt;/</code>";
+}

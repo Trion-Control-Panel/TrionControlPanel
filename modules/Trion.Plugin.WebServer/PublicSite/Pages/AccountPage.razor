@@ -1,0 +1,54 @@
+@inherits SitePage
+<SiteLayout Frame="Frame" Heading="@T("Your account")" Current="account">
+    <header class="page-head account-head">
+        <span class="monogram" aria-hidden="true">@(Model.Account.Name.Length > 0 ? Model.Account.Name[..1].ToUpperInvariant() : "?")</span>
+        <div>
+            <p class="eyebrow">@T("Your account")</p>
+            <h1>@Model.Account.Name</h1>
+        </div>
+    </header>
+    @if (Model.Message is not null)
+    {
+        <p class="@(Model.MessageIsError ? "alert" : "ok")" role="@(Model.MessageIsError ? "alert" : "status")">@Model.Message</p>
+    }
+    <section class="panel">
+        <h2>@T("Account")</h2>
+        <dl class="facts">
+            <div><dt>@(Frame.ByEmail ? T("Signs in with") : T("Account name"))</dt><dd>@Model.Account.Name</dd></div>
+            @if (!Frame.ByEmail && !string.IsNullOrWhiteSpace(Model.Account.Email))
+            {
+                <div><dt>@T("E-mail")</dt><dd>@Model.Account.Email</dd></div>
+            }
+            @if (Model.Account.Joined is { } joined)
+            {
+                <div><dt>@T("Created")</dt><dd>@Frame.Date(joined)</dd></div>
+            }
+            @if (Model.Account.LastLogin is { } last)
+            {
+                <div><dt>@T("Last time in the game")</dt><dd>@Frame.Date(last)</dd></div>
+            }
+        </dl>
+    </section>
+    <section class="panel">
+        <h2>@T("Characters") <span class="count">@Model.Characters.Count</span></h2>
+        <CharacterTable Frame="Frame" Characters="Model.Characters" ShowOnline="true" Empty="@T("No characters yet. Sign in to the game and create one.")" />
+    </section>
+    <section class="panel narrow">
+        <h2>@T("Change password")</h2>
+        <form method="post" action="/account/password" autocomplete="on">
+            <input type="hidden" name="_csrf" value="@Frame.Csrf" />
+            <label for="current">@T("Current password")</label>
+            <input id="current" name="current" type="password" required maxlength="128" autocomplete="current-password" />
+            <label for="password">@T("New password")</label>
+            <input id="password" name="password" type="password" required minlength="6" maxlength="@Model.MaxPassword" autocomplete="new-password" />
+            <p class="hint">@T("6 to {0} characters. It is the game's password too.", Model.MaxPassword)</p>
+            <label for="password2">@T("New password again")</label>
+            <input id="password2" name="password2" type="password" required minlength="6" maxlength="@Model.MaxPassword" autocomplete="new-password" />
+            <button type="submit" class="button">@T("Change password")</button>
+        </form>
+    </section>
+</SiteLayout>
+
+@code {
+    [Parameter, EditorRequired] public AccountModel Model { get; set; } = default!;
+}

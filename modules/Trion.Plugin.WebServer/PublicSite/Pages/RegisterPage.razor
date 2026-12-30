@@ -1,0 +1,62 @@
+@inherits SitePage
+<SiteLayout Frame="Frame" Heading="@T("Create account")" Current="register">
+    <section class="card split">
+        <div class="card-side">
+            <p class="eyebrow">@Frame.Title</p>
+            <h2>@T("One account for the game and this site")</h2>
+            <ul class="ticks">
+                <li>@T("Sign in to the game with it")</li>
+                <li>@T("See your characters here")</li>
+                <li>@T("Change your password any time")</li>
+            </ul>
+        </div>
+        <div class="card-main">
+        <h1>@T("Create an account")</h1>
+        @if (!Frame.RegistrationOpen)
+        {
+            <p class="note">@T("New accounts are closed at the moment. Ask the realm's owner for one.")</p>
+        }
+        else
+        {
+            <p class="lead">@T("One account for the game and for this site.")</p>
+            @if (Model.Error is not null)
+            {
+                <p class="alert" role="alert">@Model.Error</p>
+            }
+            <form method="post" action="/register" autocomplete="on">
+                <input type="hidden" name="_csrf" value="@Frame.Csrf" />
+                @* Left empty by people; filled in by programs that fill every field *@
+                <div class="hp" aria-hidden="true">
+                    <label for="website">Website</label>
+                    <input id="website" name="website" type="text" tabindex="-1" autocomplete="off" />
+                </div>
+                @if (!Frame.ByEmail)
+                {
+                    <label for="username">@T("Account name")</label>
+                    <input id="username" name="username" type="text" value="@Model.Username" required minlength="3" maxlength="16"
+                           pattern="[A-Za-z0-9]{3,16}" autocomplete="username" autocapitalize="none" spellcheck="false" />
+                    <p class="hint">@T("3 to 16 letters and digits. You sign in to the game with it.")</p>
+                }
+                <label for="email">@(Model.RequireEmail || Frame.ByEmail ? T("E-mail") : T("E-mail (optional)"))</label>
+                <input id="email" name="email" type="email" value="@Model.Email" maxlength="64" autocomplete="email"
+                       required="@(Model.RequireEmail || Frame.ByEmail)" />
+                @if (Frame.ByEmail)
+                {
+                    <p class="hint">@T("You sign in to the game with this address.")</p>
+                }
+                <label for="password">@T("Password")</label>
+                <input id="password" name="password" type="password" required minlength="6" maxlength="@Model.MaxPassword" autocomplete="new-password" />
+                <p class="hint">@T("6 to {0} characters. The game does not tell capital and small letters apart.", Model.MaxPassword)</p>
+                <label for="password2">@T("Password again")</label>
+                <input id="password2" name="password2" type="password" required minlength="6" maxlength="@Model.MaxPassword" autocomplete="new-password" />
+                <button type="submit" class="button wide">@T("Create account")</button>
+            </form>
+            <p class="below">@T("Already have one?") <a href="/login">@T("Sign in")</a></p>
+        }
+        </div>
+    </section>
+</SiteLayout>
+
+@code {
+    [Parameter, EditorRequired] public RegisterModel Model { get; set; } = default!;
+}

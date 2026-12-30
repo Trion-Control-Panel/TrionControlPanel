@@ -1,0 +1,45 @@
+@* One place for ads (left, right: a column beside the page; bottom: above the foot). Phoenix decides whether there are any; a banner is a picture served by
+   this site with a link, an ad network's code runs in a sandboxed frame and only after the visitor agreed. Until
+   then its place shows the sentence Phoenix gave it (e.g. that Trion lives on donations), which is not an ad and
+   is the same whether the visitor said no or has not answered. *@
+@inherits SitePage
+@{
+    var all     = Frame.AdsAt(Placement).ToList();
+    var ads     = all.Where(a => a.Kind == "banner" || Frame.AdsAllowed).ToList();
+    var appeals = all.Except(ads).ToList();
+}
+@if (ads.Count > 0)
+{
+    <aside class="ads ads-@Placement" aria-label="@T("Advertisement")">
+        <span class="ads-label">@T("Advertisement")</span>
+        @foreach (var ad in ads)
+        {
+            @if (ad.Kind == "banner")
+            {
+                <a class="ad" href="@ad.Link" rel="sponsored noopener noreferrer" target="_blank">
+                    <img src="/ad/@(ad.Id)?v=@ad.Version" alt="@ad.Alt" loading="lazy" />
+                </a>
+            }
+            else
+            {
+                <iframe class="ad-frame" src="/ad/@(ad.Id)/frame?v=@ad.Version" title="@T("Advertisement")" loading="lazy"
+                        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"></iframe>
+            }
+        }
+    </aside>
+}
+@foreach (var appeal in appeals)
+{
+    <aside class="appeal appeal-@Placement">
+        <p>@appeal.Fallback!.Text</p>
+        @if (appeal.Fallback.Link is { } link)
+        {
+            <a class="button ghost" href="@link" rel="noopener noreferrer" target="_blank">@appeal.Fallback.Label</a>
+        }
+    </aside>
+}
+
+@code {
+    /// <summary>"left", "right" or "bottom".</summary>
+    [Parameter, EditorRequired] public string Placement { get; set; } = "";
+}

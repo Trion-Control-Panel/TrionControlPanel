@@ -1,0 +1,7 @@
+{
+  "slug": "web-server",
+  "name": "Web Server",
+  "description": "nginx and PHP in Settings: install or switch versions, configure them, set up the HTTPS certificate, and show a website where your players create their game accounts.",
+  "author": "Trion",
+  "requires": ["database-access"]
+}

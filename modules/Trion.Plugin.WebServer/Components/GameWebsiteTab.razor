@@ -1,0 +1,191 @@
+@* Game website: the site for the players of the game server that runs here (start page with the realm's state
+   and how to connect, account creation, sign-in, characters, who is online). This module serves it through
+   nginx (PublicSite/); this page switches it on and sets what it says. *@
+@inherits TrionComponentBase
+
+@inject IServiceProvider Services
+@inject ISnackbar        Snackbar
+
+@if (_web is null || Services.GetService<IPluginSettings>() is null)
+{
+    <MudAlert Severity="Severity.Info">@T("This needs a newer Trion Control Panel. Update it in Settings under Updates.")</MudAlert>
+    return;
+}
+
+<CardStack>
+    <HelpText>
+        @T("A website for your players, made by Trion for the game server that runs here: they create their game account on it, sign in, see their characters and who is online, and read how to connect. Accounts are created the way that server's core keeps them, so it follows the server you choose to run. Flying Phoenix may show ads on the site (a marked place at the top, in the middle and at the bottom of a page); whether it does is decided there, not here.")
+    </HelpText>
+
+    <SettingsCard Title="@T("Game website")" Icon="@Icons.Material.Filled.Public" Helper="@_stateLine">
+        <Actions>
+            <StatusBadge State="@(_form.Enabled ? StatusState.Up : StatusState.Neutral)" Text="@(_form.Enabled ? T("On") : T("Off"))" />
+            @if (_form.Enabled && _state is { Url: { } url, WebServerRunning: true })
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.OpenInNew"
+                           Href="@url" Target="_blank" Rel="noopener">@T("Open")</MudButton>
+            }
+        </Actions>
+        <ChildContent>
+            @if (_accountsMissing)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                    @T("The Database Access module is missing. Install it in Modules: the site reads and creates the game's accounts through it, and shows \"Back soon\" until it is there.")
+                </MudAlert>
+            }
+            @if (_state is { WebServerInstalled: false })
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                    @T("The web server is not installed yet. Install it on the Installation page first; the site is shown through it.")
+                </MudAlert>
+            }
+            else if (_form.Enabled && _state is { WebServerRunning: false })
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@T("The web server is stopped: start it, or nobody reaches the site.")</MudAlert>
+            }
+            @if (_problem is { } problem)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">@problem</MudAlert>
+            }
+            <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="@T("Show the game website")" />
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+                @T("While it is on, the web server shows this site at its address. Files you put into the web root (a download, a page of your own, a .php file) are still served under their own names.")
+            </MudText>
+        </ChildContent>
+    </SettingsCard>
+
+    <SettingsCard Title="@T("What players see")" Icon="@Icons.Material.Filled.Article"
+                  Helper="@T("The site itself speaks each visitor's language (English, German, Romanian), as their browser asks for it. What you write here is shown as you wrote it.")">
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_form.Title" Label="@T("Site name")" Variant="Variant.Outlined" MaxLength="60"
+                              HelperText="@T("Empty: the realm's name")" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_form.ServerAddress" Label="@T("Address players connect to")" Variant="Variant.Outlined" MaxLength="253"
+                              HelperText="@T("What goes into realmlist.wtf, e.g. play.example.com. Empty: the realm's own address")" />
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField @bind-Value="_form.Welcome" Label="@T("Welcome text")" Variant="Variant.Outlined" Lines="4" MaxLength="2000"
+                              HelperText="@T("A few lines on the start page. Plain text.")" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="_form.CommunityUrl" Label="@T("Community link")" Variant="Variant.Outlined" MaxLength="300"
+                              HelperText="@T("An https link in the menu (Discord, a forum). Empty: none")" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" @bind-Value="_form.ShowPlayers" Color="Color.Primary" Label="@T("Players page (who is online, highest characters)")" Class="mt-3" />
+            </MudItem>
+        </MudGrid>
+    </SettingsCard>
+
+    <SettingsCard Title="@T("New accounts")" Icon="@Icons.Material.Filled.PersonAdd"
+                  Helper="@T("Accounts made on the site are normal player accounts of the game server, with no game master rights.")">
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="4">
+                <MudSwitch T="bool" @bind-Value="_form.RegistrationOpen" Color="Color.Primary" Label="@T("Anyone can create an account")" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudSwitch T="bool" @bind-Value="_form.RequireEmail" Color="Color.Primary" Label="@T("Ask for an e-mail address")" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudNumericField T="int" @bind-Value="_form.AccountsPerAddress" Label="@T("Accounts per address a day")" Variant="Variant.Outlined"
+                                 Min="1" Max="100" HelperText="@T("From one internet address in 24 hours")" />
+            </MudItem>
+        </MudGrid>
+        <MudStack Row="true" Spacing="2" Class="mt-4">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" Disabled="Busy"
+                       OnClick="SaveAsync">@T("Save")</MudButton>
+        </MudStack>
+    </SettingsCard>
+</CardStack>
+
+@code {
+    private IPublicSite?     _web;
+    private PublicSiteState? _state;
+    private Form             _form = new();
+    private string           _stateLine = "";
+    private string?          _problem;
+    private bool             _accountsMissing;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _web = Services.GetService<IPublicSite>();
+        if (_web is null) return;
+        var o = await GameWebsite.Shared.OptionsAsync(Services, Disposing);
+        _form = new Form
+        {
+            Enabled = o.Enabled, Title = o.Title, Welcome = o.Welcome, ServerAddress = o.ServerAddress,
+            RegistrationOpen = o.RegistrationOpen, RequireEmail = o.RequireEmail, ShowPlayers = o.ShowPlayers,
+            AccountsPerAddress = o.AccountsPerAddress, CommunityUrl = o.CommunityUrl,
+        };
+        await LoadStateAsync();
+    }
+
+    // Where the web server stands (the host's IPublicSite) and which game server the site is for (the one that
+    // runs, opened through the Database Access module's IGameAccounts)
+    private async Task LoadStateAsync()
+    {
+        _problem = null;
+        _stateLine = "";
+        try
+        {
+            _state = _web!.GetState();
+            var accounts = Services.GetService<IGameAccounts>();
+            _accountsMissing = accounts is null;
+
+            if (await GameWebsite.ServerSlugAsync(Services, Disposing) is not { } slug)
+            {
+                _stateLine = T("No game server installed yet");
+                _problem   = T("No game server is installed yet. The site shows a notice until there is one.");
+                return;
+            }
+            _stateLine = T("For {0}", slug);
+            if (accounts is null) return;
+            try
+            {
+                var realm = await accounts.OpenAsync(slug, Disposing);
+                _stateLine = T("For {0} ({1}). Accounts: {2}", realm.Name, realm.Core, realm.AccountFormat);
+                // The database it uses, as Database Access found it (the same connection the Database Editor uses)
+                var c = await accounts.GetAuthConnectionAsync(slug, Disposing);
+                _stateLine = T("For {0}. {1}: database {2} on {3}:{4}", realm.Name, T(AuthSchemas.NameOf(c.Schema)), c.AuthDatabase, c.Host, c.Port);
+            }
+            catch (GameDataUnavailableException e)
+            {
+                _problem = e.Message;   // written for the owner by the Database Access module
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            _problem = e.Message;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        var saved = await RunAsync(
+            () => GameWebsite.Shared.SaveAsync(Services, new GameWebsiteOptions
+            {
+                Enabled = _form.Enabled, Title = _form.Title ?? "", Welcome = _form.Welcome ?? "", ServerAddress = _form.ServerAddress ?? "",
+                RegistrationOpen = _form.RegistrationOpen, RequireEmail = _form.RequireEmail, ShowPlayers = _form.ShowPlayers,
+                AccountsPerAddress = _form.AccountsPerAddress, CommunityUrl = _form.CommunityUrl ?? "",
+            }, Disposing),
+            ex => Snackbar.Add(T("Could not save: {0}", ex.Message), Severity.Error));
+        if (!saved) return;
+        Snackbar.Add(_form.Enabled ? T("Saved. The game website is on.") : T("Saved. The game website is off."), Severity.Success);
+        await LoadStateAsync();
+    }
+
+    private sealed class Form
+    {
+        public bool    Enabled { get; set; }
+        public string? Title { get; set; } = "";
+        public string? Welcome { get; set; } = "";
+        public string? ServerAddress { get; set; } = "";
+        public bool    RegistrationOpen { get; set; } = true;
+        public bool    RequireEmail { get; set; }
+        public bool    ShowPlayers { get; set; } = true;
+        public int     AccountsPerAddress { get; set; } = 3;
+        public string? CommunityUrl { get; set; } = "";
+    }
+}

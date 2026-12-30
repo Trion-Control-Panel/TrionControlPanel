@@ -1,0 +1,147 @@
+@* The frame of every page of the players' website. Plain HTML and one stylesheet: no script, no Blazor circuit.
+   Rendered by GameSiteEndpoints, reached through nginx only. Nothing of Trion's own UI is used here: this is
+   the server owner's site for their players, not a part of the panel. The body's class carries the expansion,
+   which gives the site its colour. The language is the visitor's (SiteFrame.Lang), not Trion's. *@
+@inherits SitePage
+<!DOCTYPE html>
+<html lang="@Frame.Lang">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="@(Index ? "index, follow" : "noindex")" />
+    <title>@(string.IsNullOrEmpty(Heading) ? Frame.Title : $"{Heading} · {Frame.Title}")</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/site.css?v=@SiteFrame.AssetVersion" />
+</head>
+<body class="x-@Frame.ExpansionKey">
+    @* The night sky and the keep behind every page: drawn by the stylesheet alone *@
+    <div class="scene" aria-hidden="true"><span class="fx"></span><span class="motes"></span></div>
+    <a class="skip" href="#main">@T("Skip to the content")</a>
+    <header class="top">
+        <div class="wrap top-row">
+            <a class="brand" href="/">
+                @* The realm's crest: a shield with a cut stone, this site's own drawing *@
+                <svg class="crest" viewBox="0 0 38 44" aria-hidden="true" focusable="false">
+                    <path class="metal" d="M19 2 35 7v13c0 11-6.6 18.4-16 22C9.600 38.400 3 31 3 20V7z" fill="#0b0d13" stroke-width="2" stroke-linejoin="round" />
+                    <path class="metal" d="M19 7.500 30.500 11v9c0 8-4.600 13.600-11.500 16.600C12.100 33.600 7.500 28 7.500 20v-9z" fill="none" stroke-width=".8" opacity=".55" />
+                    <path d="M19 11.500 26 21l-7 9.500L12 21z" fill="currentColor" />
+                    <path d="M19 11.500 26 21h-14z" fill="#fff" opacity=".35" />
+                </svg>
+                <span class="brand-text">
+                    <span class="brand-name">@Frame.Title</span>
+                    @if (Frame.ExpansionName.Length > 0)
+                    {
+                        <span class="brand-sub">@Frame.ExpansionName</span>
+                    }
+                </span>
+            </a>
+            <nav class="menu" aria-label="@T("Site")">
+                <a href="/" class="@Active("home")">@T("Home")</a>
+                @if (Frame.ShowPlayers)
+                {
+                    <a href="/players" class="@Active("players")">@T("Players")</a>
+                }
+                @if (Frame.CommunityUrl.Length > 0)
+                {
+                    <a href="@Frame.CommunityUrl" rel="noopener noreferrer">@T("Community")</a>
+                }
+                @if (Frame.User is not null)
+                {
+                    <a href="/account" class="@Active("account")">@Frame.User</a>
+                    <form method="post" action="/logout" class="inline">
+                        <input type="hidden" name="_csrf" value="@Frame.Csrf" />
+                        <button type="submit" class="link">@T("Sign out")</button>
+                    </form>
+                }
+                else
+                {
+                    <a href="/login" class="@Active("login")">@T("Sign in")</a>
+                    @if (Frame.RegistrationOpen)
+                    {
+                        <a href="/register" class="cta @Active("register")">@T("Create account")</a>
+                    }
+                }
+            </nav>
+        </div>
+    </header>
+
+    @* The page between two columns of ads, when Phoenix has any for the sides: beside the page on wide screens,
+       below it on narrower ones (the stylesheet decides, the order in the page stays: the content first). *@
+    <div class="page @(HasRails ? "with-rails" : "")">
+        <main id="main" class="wrap">
+            @ChildContent
+        </main>
+        @if (HasLeft)
+        {
+            <div class="rail rail-left"><AdSlot Frame="Frame" Placement="left" /></div>
+        }
+        @if (HasRight)
+        {
+            <div class="rail rail-right"><AdSlot Frame="Frame" Placement="right" /></div>
+        }
+    </div>
+
+    <div class="wrap">
+        <AdSlot Frame="Frame" Placement="bottom" />
+    </div>
+
+    <footer class="foot">
+        <div class="wrap foot-row">
+            <div class="foot-col">
+                <span class="foot-name">@Frame.Title</span>
+                @if (Frame.Core.Length > 0)
+                {
+                    <span>@T("Runs on {0}", Frame.Core)</span>
+                }
+            </div>
+            <div class="foot-col foot-small">
+                <span>@T("World of Warcraft is a trademark of Blizzard Entertainment. This site is not affiliated with it.")</span>
+                @if (Frame.Ads.Any(a => a.Kind == "code") && !Frame.AskAds)
+                {
+                    <form method="post" action="/ads/choice" class="inline">
+                        <input type="hidden" name="_csrf" value="@Frame.Csrf" />
+                        <input type="hidden" name="back" value="@Frame.Path" />
+                        <input type="hidden" name="choice" value="ask" />
+                        <button type="submit" class="link foot-link">@T("Change my choice about ads")</button>
+                    </form>
+                }
+            </div>
+        </div>
+    </footer>
+
+    @if (Frame.AskAds)
+    {
+        @* Ads from an advertising network load only after a yes; until then (and after a no) their places stay empty *@
+        <section class="consent" aria-label="@T("Ads on this site")">
+            <div class="wrap consent-row">
+                <p>
+                    <strong>@T("Ads on this site.")</strong>
+                    @T("Some ads come from an advertising network that may set cookies and learn that you were here. They load only if you allow them. The site works the same either way.")
+                </p>
+                <form method="post" action="/ads/choice" class="consent-actions">
+                    <input type="hidden" name="_csrf" value="@Frame.Csrf" />
+                    <input type="hidden" name="back" value="@Frame.Path" />
+                    <button type="submit" name="choice" value="no" class="button ghost">@T("No thanks")</button>
+                    <button type="submit" name="choice" value="yes" class="button">@T("Allow these ads")</button>
+                </form>
+            </div>
+        </section>
+    }
+</body>
+</html>
+
+@code {
+    /// <summary>The page's own title, already in the visitor's language; empty on the start page.</summary>
+    [Parameter] public string Heading { get; set; } = "";
+    /// <summary>"home", "players", "account", "login", "register": the menu entry that is marked.</summary>
+    [Parameter] public string Current { get; set; } = "";
+    /// <summary>Search engines may list the page (the start page and Players only).</summary>
+    [Parameter] public bool Index { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private string Active(string key) => key == Current ? "on" : "";
+
+    private bool HasLeft   => Frame.AdsAt("left").Any();
+    private bool HasRight  => Frame.AdsAt("right").Any();
+    private bool HasRails  => HasLeft || HasRight;
+}

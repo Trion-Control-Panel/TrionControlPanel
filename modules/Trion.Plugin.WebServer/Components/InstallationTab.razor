@@ -1,0 +1,172 @@
+@* Installation: the web server (nginx + PHP, started and stopped together) and a version for
+   each of nginx and PHP. *@
+@inherits TrionComponentBase
+
+@inject IInfrastructureServices Infra
+@inject ISnackbar               Snackbar
+@inject IDialogService          Dialogs
+
+@if (!Infra.SupportsManagement && _service is null)
+{
+    <MudAlert Severity="Severity.Info">
+        @T("Trion does not manage nginx and PHP on this system. On Linux it needs Debian, Ubuntu, Fedora, the RHEL family or Arch, and a running Trion Agent.")
+    </MudAlert>
+    return;
+}
+
+<CardStack>
+
+<HelpText>
+    @if (_source is "apt" or "dnf" or "pacman")
+    {
+        @T("Installed with {0} through Trion Agent: PHP from Sury, ondrej or Remi (Arch: its own), nginx from your distribution.", _source)
+    }
+    else
+    {
+        @T("Portable copies in Trion's folder, downloaded from the official sites (nginx.org, windows.php.net).")
+    }
+</HelpText>
+
+@if (_service is { } s)
+{
+    var state = s.Describe();
+    <SettingsCard Title="@s.DisplayName" Helper="@s.ProcessDetail()" Icon="@Icons.Material.Filled.Language">
+        <Actions>
+            <StatusBadge State="@state.State" Text="@state.Text" />
+            @if (s.IsInstalled)
+            {
+                @if (s.IsProcessRunning)
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Stop"
+                               Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(T("Stop"), ct => Infra.StopAsync(s.Service, ct)))">@T("Stop")</MudButton>
+                }
+                else
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PlayArrow"
+                               Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(T("Start"), ct => Infra.StartAsync(s.Service, ct)))">@T("Start")</MudButton>
+                }
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Build"
+                           Disabled="@(Busy || s.IsBusy)" OnClick="@(() => Run(T("Repair"), ct => Infra.RepairAsync(s.Service, ct)))">@T("Repair")</MudButton>
+            }
+        </Actions>
+    </SettingsCard>
+}
+
+@foreach (var c in _components)
+{
+    var picked = _picked.GetValueOrDefault(c.Component);
+    var list   = _available.GetValueOrDefault(c.Component);
+    <SettingsCard Title="@T("{0} version", c.DisplayName)"
+                  Icon="@(c.Component == InfraComponent.Php ? Icons.Material.Filled.Code : Icons.Material.Filled.Language)"
+                  Helper="@(c.InstalledVersion is { } v ? T("Installed: {0}", v) : T("Not installed"))">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="3">
+            <MudSelect T="string" Value="picked" ValueChanged="v => _picked[c.Component] = v" Label="@T("Version")"
+                       Variant="Variant.Outlined" Dense="true"
+                       Disabled="@(list is null || c.IsBusy || Busy)" AnchorOrigin="Origin.BottomLeft">
+                @foreach (var v in list ?? [])
+                {
+                    <MudSelectItem Value="@v.Version">
+                        @v.Version <MudText Inline="true" Typo="Typo.body2" Color="Color.Secondary"> · @v.Channel@(v.Recommended ? " · " + T("recommended") : "")</MudText>
+                    </MudSelectItem>
+                }
+            </MudSelect>
+
+            @if (list is null)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            }
+            else if (list.Count == 0)
+            {
+                <MudText Typo="Typo.caption" Color="Color.Error">@T("Could not load the versions.")</MudText>
+            }
+
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                       StartIcon="@(c.InstalledVersion is null ? Icons.Material.Filled.Download : Icons.Material.Filled.SwapHoriz)"
+                       Disabled="@(picked is null || InfraServiceStatusExtensions.IsInstalledVersion(picked, c.InstalledVersion) || c.IsBusy || Busy)"
+                       OnClick="@(() => Run(c.InstalledVersion is null ? T("Install {0}", picked) : T("Switch to {0}", picked),
+                                            ct => Infra.InstallVersionAsync(c.Component, picked!, ct), c.DisplayName))">
+                @(c.InstalledVersion is null ? T("Install") : T("Switch"))
+            </MudButton>
+            @if (c.InstalledVersion is not null)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" StartIcon="@Icons.Material.Filled.DeleteForever"
+                           Disabled="@(c.IsBusy || Busy)" OnClick="() => RemoveAsync(c)">@T("Remove")</MudButton>
+            }
+        </MudStack>
+        @if (c.IsBusy || !string.IsNullOrWhiteSpace(c.LastMessage))
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mt-2">@c.LastMessage</MudText>
+        }
+        @if (c.IsBusy)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-1" />
+        }
+    </SettingsCard>
+}
+
+</CardStack>
+
+@code {
+    private static readonly InfraComponent[] Mine = [InfraComponent.Nginx, InfraComponent.Php];
+
+    private InfraServiceStatus?               _service;
+    private IReadOnlyList<InfraComponentInfo> _components = [];
+    private readonly Dictionary<InfraComponent, IReadOnlyList<InfraVersion>?> _available = [];
+    private readonly Dictionary<InfraComponent, string?> _picked = [];
+    private string _source = "portable";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Load();
+        Infra.ProgressChanged += OnProgress;
+        WhenDisposed(() => Infra.ProgressChanged -= OnProgress);
+        Every(TimeSpan.FromSeconds(3), Load);
+
+        if (!Infra.SupportsManagement) return;
+        // The lists load side by side; each fills in when it arrives
+        await Task.WhenAll(_components.Select(c => LoadVersionsAsync(c.Component)));
+    }
+
+    private async Task LoadVersionsAsync(InfraComponent c)
+    {
+        IReadOnlyList<InfraVersion> list;
+        try { list = await Infra.GetAvailableVersionsAsync(c, Disposing); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { list = []; }
+        _available[c] = list;
+        _picked[c]    = list.DefaultVersion(_components.FirstOrDefault(x => x.Component == c)?.InstalledVersion);
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void Load()
+    {
+        _service = Infra.GetStatuses().FirstOrDefault(s => s.Service == InfraService.WebServer && s.IsManaged);
+        if (!Infra.SupportsManagement) return;
+        _components = [.. Infra.GetComponents().Where(c => Mine.Contains(c.Component))];
+        _source     = _components.FirstOrDefault()?.Source ?? "portable";
+    }
+
+    private void OnProgress(InfraService s)
+    {
+        if (s == InfraService.WebServer) Refresh(Load);
+    }
+
+    private async Task RemoveAsync(InfraComponentInfo c)
+    {
+        var question = _source == "portable"
+            ? T("Remove {0}? nginx and PHP form one web server here; both are removed.", c.DisplayName)
+            : T("Remove {0}?", c.DisplayName);
+        var ok = await Dialogs.ShowMessageBoxAsync(T("Remove {0}", c.DisplayName), question,
+            yesText: T("Remove"), cancelText: T("Cancel"));
+        if (ok == true) await Run(T("Remove"), ct => Infra.RemoveComponentAsync(c.Component, ct), c.DisplayName);
+    }
+
+    // action: what was asked for, already in the reader's language ("Stop", "Install 8.4.2")
+    private async Task Run(string action, Func<CancellationToken, Task> op, string? name = null)
+    {
+        name ??= _service?.DisplayName ?? T("Web server");
+        if (await RunAsync(() => op(Disposing), ex => Snackbar.Add(T("{0}: {1} failed. {2}", name, action, ex.Message), Severity.Error)))
+            Snackbar.Add(T("{0}: {1} finished.", name, action), Severity.Success);
+        Load();
+    }
+}

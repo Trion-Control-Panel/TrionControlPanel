@@ -1,0 +1,26 @@
+@inherits SitePage
+<SiteLayout Frame="Frame" Heading="@T("Players")" Current="players" Index="true">
+    <header class="page-head">
+        <p class="eyebrow">@Frame.Title</p>
+        <h1>@T("Players")</h1>
+    </header>
+    <section class="panel">
+        <h2>@T("In the world now") <span class="count">@(Model.RealmOnline ? Model.Online.Count : 0)</span></h2>
+        @if (!Model.RealmOnline)
+        {
+            <p class="empty">@T("The realm is offline right now.")</p>
+        }
+        else
+        {
+            <CharacterTable Frame="Frame" Characters="Model.Online" Empty="@T("Nobody is in the world at the moment.")" />
+        }
+    </section>
+    <section class="panel">
+        <h2>@T("Highest characters")</h2>
+        <CharacterTable Frame="Frame" Characters="Model.Top" Ranked="true" Empty="@T("No characters yet. Be the first.")" />
+    </section>
+</SiteLayout>
+
+@code {
+    [Parameter, EditorRequired] public PlayersModel Model { get; set; } = default!;
+}

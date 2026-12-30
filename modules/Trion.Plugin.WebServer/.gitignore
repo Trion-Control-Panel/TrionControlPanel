@@ -1,0 +1,9 @@
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+
+# IDE
+.vs/
+.vscode/
