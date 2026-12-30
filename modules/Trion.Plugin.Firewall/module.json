@@ -1,0 +1,7 @@
+{
+  "slug": "firewall",
+  "name": "Firewall",
+  "description": "The server's firewall (firewalld or ufw): see what is open, open and close ports, and switch it on or off. Linux only.",
+  "author": "Trion",
+  "platforms": ["linux"]
+}

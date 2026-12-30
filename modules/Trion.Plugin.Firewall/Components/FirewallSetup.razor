@@ -1,0 +1,102 @@
+@* Opens right after the module is installed (PluginSetup): says which firewall the server
+   already has, or, with none, offers firewalld or ufw to install. *@
+@inherits TrionComponentBase
+
+@inject IFirewall         Firewall
+@inject NavigationManager Nav
+
+<MudStack Spacing="3">
+@if (!Firewall.IsSupported)
+{
+    <MudAlert Severity="Severity.Info">@T("Trion manages the firewall on Linux only.")</MudAlert>
+}
+else if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
+}
+else if (_state is null)
+{
+    <HelpText>@T("Looking for a firewall on this server…")</HelpText>
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_state.Backend is { } backend)
+{
+    <MudText Typo="Typo.body2">
+        @Found(_state, backend)
+        @(_state.Active ? T("Trion manages it from now on.") : T("SSH and Trion's own port are allowed; switch it on on the Firewall page."))
+    </MudText>
+    @if (_state.Other is { } guard)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true">@T("{0} also guards this server. Remove it before switching {1} on.", guard, backend)</MudAlert>
+    }
+}
+else if (_state.Other is { } other)
+{
+    <MudText Typo="Typo.body2">@T("This server is guarded by {0}. Trion manages firewalld and ufw and does not change that firewall; installing one next to it would let two firewalls decide over the same traffic.", other)</MudText>
+}
+else
+{
+    <HelpText>@T("This server has no firewall: every port a program opens is reachable from the network. Pick one; Trion installs it switched off, with SSH and its own port already allowed.")</HelpText>
+    <FirewallPicker Working="Busy" Install="InstallAsync" />
+}
+</MudStack>
+
+<MudStack Row="true" Justify="Justify.FlexEnd" Spacing="2" Class="mt-5">
+    <MudButton Variant="Variant.Text" Disabled="Busy" OnClick="Close">@(_state?.Backend is null && _state?.Other is null && _error is null ? T("Later") : T("Close"))</MudButton>
+    @if (_state is not null && Firewall.IsSupported)
+    {
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Filled.ArrowForward" Disabled="Busy"
+                   OnClick="OpenPage">@T("Firewall page")</MudButton>
+    }
+</MudStack>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance? Dialog { get; set; }
+
+    private FirewallState? _state;
+    private string?        _error;
+    private bool           _installed;
+
+    // What the server has, in whole sentences per count so each language can word them its own way
+    private string Found(FirewallState s, string backend)
+    {
+        var text = (_installed ? T("Installed: {0}.", backend) : T("This server already has {0}.", backend))
+                 + " " + (s.Active ? T("It is switched on.") : T("It is switched off."));
+        if (s.Rules.Count > 0) text += " " + (s.Rules.Count == 1 ? T("It has 1 rule.") : T("It has {0} rules.", s.Rules.Count));
+        return text;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Firewall.IsSupported) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _state = await Firewall.GetStateAsync(Disposing);
+            _error = null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task InstallAsync(string backend)
+    {
+        Exception? failed = null;
+        await RunAsync(async () => { await Firewall.InstallAsync(backend, Disposing); _installed = true; }, ex => failed = ex);
+        await LoadAsync();
+        if (failed is not null) _error = T("{0} failed: {1}", T("Install {0}", backend), failed.Message);
+    }
+
+    private void Close() => Dialog?.Close();
+
+    private void OpenPage()
+    {
+        Dialog?.Close();
+        Nav.NavigateTo("firewall");
+    }
+}

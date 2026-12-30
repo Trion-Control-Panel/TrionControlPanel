@@ -1,0 +1,66 @@
+@* Changes a port rule: port or range, protocol, where from and (ufw) the comment. Returns a
+   FirewallRuleDialog.Values; the page makes the change. *@
+@inherits TrionComponentBase
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="4" Class="pt-1">
+            <MudTextField @bind-Value="_ports" Label="@T("Port")" Placeholder="@T("80 or 8000-8010")" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Immediate="true" />
+            <MudSelect T="FirewallProtocol" @bind-Value="_protocol" Label="@T("Protocol")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                <MudSelectItem Value="FirewallProtocol.Tcp">TCP</MudSelectItem>
+                <MudSelectItem Value="FirewallProtocol.Udp">UDP</MudSelectItem>
+                <MudSelectItem Value="FirewallProtocol.Both">@T("TCP and UDP")</MudSelectItem>
+            </MudSelect>
+            <MudTextField @bind-Value="_source" Label="@T("From")" Placeholder="@T("Anywhere, or 192.168.1.0/24")" Variant="Variant.Outlined"
+                          Margin="Margin.Dense" Immediate="true" />
+            @if (Backend == "ufw")
+            {
+                <MudTextField @bind-Value="_comment" Label="@T("Comment")" Placeholder="@T("What it is for")" Variant="Variant.Outlined"
+                              Margin="Margin.Dense" MaxLength="60" />
+            }
+            @if (Rule.KeepsAccess && Narrows)
+            {
+                <MudAlert Severity="Severity.Warning" Dense="true">
+                    @T("This rule keeps SSH or Trion reachable. With the change, you and Trion may lose the connection to this server.")
+                </MudAlert>
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Text" OnClick="() => Dialog.Cancel()">@T("Cancel")</MudButton>
+        <MudButton Variant="Variant.Filled" Color="@(Rule.KeepsAccess && Narrows ? Color.Warning : Color.Primary)"
+                   Disabled="@string.IsNullOrWhiteSpace(_ports)" OnClick="Save">@(Rule.KeepsAccess && Narrows ? T("Save anyway") : T("Save"))</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>What the dialog returns.</summary>
+    public sealed record Values(string Ports, FirewallProtocol Protocol, string? Source, string? Comment);
+
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired] public FirewallRule Rule { get; set; } = default!;
+    [Parameter] public string? Backend { get; set; }
+
+    private string?          _ports;
+    private FirewallProtocol _protocol;
+    private string?          _source;
+    private string?          _comment;
+
+    protected override void OnInitialized()
+    {
+        _ports    = Rule.Ports;
+        _protocol = Rule.Protocol switch { "tcp" => FirewallProtocol.Tcp, "udp" => FirewallProtocol.Udp, _ => FirewallProtocol.Both };
+        _source   = Rule.Source;
+        _comment  = Rule.Comment;
+    }
+
+    // Anything but a new comment or opening it wider can cut off the port it keeps open
+    private bool Narrows =>
+        _ports?.Trim() != Rule.Ports
+        || (_protocol == FirewallProtocol.Udp && Rule.Protocol != "udp")
+        || !string.IsNullOrWhiteSpace(_source) && _source.Trim() != Rule.Source;
+
+    private void Save() => Dialog.Close(DialogResult.Ok(new Values(_ports!.Trim(), _protocol, _source, _comment)));
+}

@@ -1,0 +1,37 @@
+@* firewalld or ufw, for a server that has neither: firewalld preselected and marked recommended.
+   Used by the Firewall page and the setup dialog after the module is installed. *@
+@inherits TrionComponentBase
+
+<MudRadioGroup T="string" @bind-Value="_pick" Disabled="Working" aria-label="@T("Which firewall to install")">
+    @foreach (var (key, text) in Backends)
+    {
+        <div class="mb-3">
+            <MudRadio T="string" Value="key" Color="Color.Primary">
+                <b>@key</b> @(key == "firewalld" ? T("(recommended)") : "")
+            </MudRadio>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="ml-9">@T(text)</MudText>
+        </div>
+    }
+</MudRadioGroup>
+<MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Download" Disabled="Working"
+           OnClick="@(() => Install.InvokeAsync(_pick))">@T("Install {0}", _pick)</MudButton>
+@if (Working)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mt-3" />
+}
+
+@code {
+    /// <summary>Installs the picked firewall ("firewalld" or "ufw").</summary>
+    [Parameter, EditorRequired] public EventCallback<string> Install { get; set; }
+    // An install is running (not "Busy": that is the base class's own, for RunAsync)
+    [Parameter] public bool Working { get; set; }
+
+    private string _pick = "firewalld";
+
+    // The texts are English and shown through T(...)
+    private static readonly (string Key, string Text)[] Backends =
+    [
+        ("firewalld", "The standard on Fedora, RHEL, Rocky and Alma. Changes apply without dropping connections; zones for different networks; works alongside Docker and libvirt."),
+        ("ufw",       "Ubuntu's own, simple firewall. Fine for a server with a few open ports."),
+    ];
+}

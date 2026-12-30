@@ -1,0 +1,476 @@
+@page "/firewall"
+@* The server's firewall: firewalld or ufw, its rules, the ports programs listen on, and
+   opening / closing ports. Every change goes through Trion Agent as root. *@
+@inherits TrionComponentBase
+
+@inject IFirewall      Firewall
+@inject ISnackbar      Snackbar
+@inject IDialogService Dialogs
+@inject IServiceProvider Provider
+@inject NavigationManager Nav
+
+<PageTitle>@T("Firewall") - Trion</PageTitle>
+
+<PageHeader Title="@T("Firewall")" Helper="@T("Open and close ports on this server. Trion uses firewalld or ufw, whichever the system has, through Trion Agent.")">
+    <Actions>
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Refresh" Disabled="@(Busy || _loading)" OnClick="LoadAsync">@T("Refresh")</MudButton>
+    </Actions>
+</PageHeader>
+
+@if (!Firewall.IsSupported)
+{
+    <MudAlert Severity="Severity.Info">@T("Trion manages the firewall on Linux only.")</MudAlert>
+    return;
+}
+
+<CardStack>
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error">@_error</MudAlert>
+}
+
+@if (_state is null)
+{
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+}
+else if (_state.Backend is null && _state.Other is { } other)
+{
+    <SettingsCard Title="@T("Another firewall is in use")" Icon="@Icons.Material.Filled.Shield"
+                  Helper="@T("This server is guarded by {0}. Trion manages firewalld and ufw; installing one next to it would let two firewalls decide over the same traffic, and connections you expect to work could be blocked. Keep managing it as before, or remove it and then pick firewalld or ufw here.", other)">
+        <MudAlert Severity="Severity.Info" Dense="true">@T("Trion does not change this firewall.")</MudAlert>
+    </SettingsCard>
+}
+else if (_state.Backend is null)
+{
+    <SettingsCard Title="@T("Pick a firewall")" Icon="@Icons.Material.Filled.Shield"
+                  Helper="@T("This server has no firewall: every port a program opens is reachable from the network. Trion installs the one you pick switched off, with SSH and its own port already allowed, so nothing changes until you switch it on.")">
+        <FirewallPicker Working="Busy" Install="@(pick => Run(T("Install {0}", pick), ct => Firewall.InstallAsync(pick, ct), T("{0} is installed, switched off. Check the rules, then switch it on.", pick)))" />
+    </SettingsCard>
+}
+else
+{
+    var s = _state;
+    @if (s.Other is { } guard)
+    {
+        <MudAlert Severity="Severity.Warning">
+            @T("{0} also guards this server. Switching {1} on next to it lets two firewalls decide over the same traffic: remove it first.", guard, s.Backend)
+        </MudAlert>
+    }
+    <SettingsCard Title="@s.Backend" Icon="@Icons.Material.Filled.Shield" Helper="@StatusText(s)">
+        <Actions>
+            <StatusBadge State="@(s.Active ? StatusState.Up : StatusState.Neutral)" Text="@(s.Active ? T("On") : T("Off"))" />
+            @if (s.Active)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.RestartAlt"
+                           Disabled="Busy" OnClick="RestartAsync">@T("Restart")</MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.PowerSettingsNew"
+                           Disabled="Busy" OnClick="DisableAsync">@T("Switch off")</MudButton>
+            }
+            else
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PowerSettingsNew"
+                           Disabled="Busy" OnClick="EnableAsync">@T("Switch on")</MudButton>
+            }
+        </Actions>
+    </SettingsCard>
+
+    @if (Busy)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Size="Size.Small" />
+    }
+    <RailPages Label="@T("Firewall pages")" Items="RailItems(s)" CurrentKey="@Tab" Href="@(k => $"firewall?tab={k}")">
+        @if (Tab == "rules")
+        {
+            <HelpText>@(s.Active ? T("What the firewall lets in.") : T("What the firewall will let in once it is on."))</HelpText>
+            <div class="mt-4">
+                @if (s.Rules.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.Rule" Text="@T("No rules yet.")" Compact="true" />
+                }
+                else
+                {
+                    <MudSimpleTable Dense="true" Hover="true">
+                        <thead>
+                            <tr><th>@T("Port / service")</th><th>@T("Protocol")</th><th>@T("From")</th><th>@T("Action")</th><th>@T("Comment")</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in s.Rules)
+                            {
+                                <tr>
+                                    <td>
+                                        @if (r.Ports is not null) { <b>@r.Ports</b> }
+                                        else if (r.Service is not null) { <b>@r.Service</b> }
+                                        else { <code>@r.Text</code> }
+                                        @if (r.KeepsAccess)
+                                        {
+                                            <MudTooltip Text="@T("Keeps SSH or Trion reachable")">
+                                                <MudIcon Icon="@Icons.Material.Filled.Key" Size="Size.Small" Color="Color.Warning" Class="ml-1" />
+                                            </MudTooltip>
+                                        }
+                                    </td>
+                                    <td>@(r.Ports is null ? "" : r.Protocol?.ToUpperInvariant() ?? "TCP + UDP")</td>
+                                    <td>@(r.Source ?? T("Anywhere"))</td>
+                                    <td><StatusBadge State="@(r.Action is "allow" or "limit" ? StatusState.Up : StatusState.Down)" Text="@r.Action" /></td>
+                                    <td><MudText Typo="Typo.body2" Color="Color.Secondary">@r.Comment</MudText></td>
+                                    <td>
+                                        <MudStack Row="true" Justify="Justify.FlexEnd" Spacing="1">
+                                            @if (r.Ports is not null)
+                                            {
+                                                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Edit"
+                                                           Disabled="Busy" OnClick="@(() => EditAsync(r))">@T("Edit")</MudButton>
+                                            }
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.Close"
+                                                       Disabled="Busy" OnClick="@(() => CloseAsync(r))">@T("Close")</MudButton>
+                                        </MudStack>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            </div>
+        }
+        else if (Tab == "ports")
+        {
+            <HelpText>@T("What Trion and a game server usually need, with the ports this server uses. Open one with a click; close it again under Rules.")</HelpText>
+            <div class="mt-4">
+                <MudSimpleTable Dense="true" Hover="true">
+                    <thead>
+                        <tr><th>@T("What")</th><th>@T("Ports")</th><th>@T("For")</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var p in _presets)
+                        {
+                            var open = p.Ports.All(x => IsOpen(s, x.Port, x.Protocol));
+                            <tr>
+                                <td>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                        <MudIcon Icon="@p.Icon" Size="Size.Small" Color="@(open ? Color.Success : Color.Primary)" />
+                                        <b>@T(p.Name)</b>
+                                    </MudStack>
+                                </td>
+                                <td><code>@PortsText(p)</code></td>
+                                <td><MudText Typo="Typo.body2" Color="Color.Secondary">@T(p.Text)</MudText></td>
+                                <td align="right">
+                                    @if (open)
+                                    {
+                                        <StatusBadge State="StatusState.Up" Text="@T("Open")" />
+                                    }
+                                    else
+                                    {
+                                        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.LockOpen"
+                                                   Disabled="Busy" OnClick="@(() => OpenPresetAsync(p))">@T("Open")</MudButton>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </MudSimpleTable>
+            </div>
+        }
+        else if (Tab == "open")
+        {
+            <HelpText>@T("A port or a range (8000-8010), from anywhere or only from one address or network.")</HelpText>
+            <div class="mt-4">
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudTextField @bind-Value="_ports" Label="@T("Port")" Placeholder="@T("80 or 8000-8010")" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Immediate="true" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="3">
+                        <MudSelect T="FirewallProtocol" @bind-Value="_protocol" Label="@T("Protocol")" Variant="Variant.Outlined" Margin="Margin.Dense">
+                            <MudSelectItem Value="FirewallProtocol.Tcp">TCP</MudSelectItem>
+                            <MudSelectItem Value="FirewallProtocol.Udp">UDP</MudSelectItem>
+                            <MudSelectItem Value="FirewallProtocol.Both">@T("TCP and UDP")</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" md="6">
+                        <MudTextField @bind-Value="_source" Label="@T("From")" Placeholder="@T("Anywhere, or 192.168.1.0/24")" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" />
+                    </MudItem>
+                    @if (s.Backend == "ufw")
+                    {
+                        <MudItem xs="12" sm="6" md="6">
+                            <MudTextField @bind-Value="_comment" Label="@T("Comment")" Placeholder="@T("What it is for")" Variant="Variant.Outlined"
+                                          Margin="Margin.Dense" MaxLength="60" />
+                        </MudItem>
+                    }
+                </MudGrid>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Class="mt-3"
+                           Disabled="@(Busy || string.IsNullOrWhiteSpace(_ports))" OnClick="OpenAsync">@T("Open")</MudButton>
+            </div>
+        }
+        else if (Tab == "listening")
+        {
+            <HelpText>@T("Ports programs on this server wait on for connections from other machines.")</HelpText>
+            <div class="mt-4">
+                @if (_listening.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Filled.SettingsEthernet" Text="@T("Nothing listens on the network.")" Compact="true" />
+                }
+                else
+                {
+                    <MudSimpleTable Dense="true" Hover="true">
+                        <thead>
+                            <tr><th>@T("Port")</th><th>@T("Protocol")</th><th>@T("Address")</th><th>@T("Reachable")</th><th></th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var p in _listening)
+                            {
+                                var ruled = IsOpen(s, p.Port, p.Protocol);
+                                var open  = !s.Active || ruled;
+                                <tr>
+                                    <td><b>@p.Port</b>@(KnownName(p.Port, p.Protocol) is { } name ? $"  {name}" : "")</td>
+                                    <td>@p.Protocol.ToUpperInvariant()</td>
+                                    <td><code>@p.Address</code></td>
+                                    <td>
+                                        <StatusBadge State="@(open ? StatusState.Up : StatusState.Neutral)"
+                                                     Text="@(!s.Active ? T("Yes (firewall off)") : open ? T("Yes") : T("Blocked"))" />
+                                    </td>
+                                    <td align="right">
+                                        @if (!ruled)
+                                        {
+                                            <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.ArrowUpward"
+                                                       OnClick="@(() => Prefill(p))">@T("Fill in")</MudButton>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            </div>
+        }
+    </RailPages>
+}
+
+</CardStack>
+
+@code {
+    private IInfrastructureServices? Infra => Provider.GetService(typeof(IInfrastructureServices)) as IInfrastructureServices;
+
+    private FirewallState?               _state;
+    // The open sub-page (?tab=), like Settings; Rules when none is given
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabQuery { get; set; }
+    private string Tab => TabQuery is "ports" or "open" or "listening" ? TabQuery : "rules";
+
+    private IReadOnlyList<RailPages.Page> RailItems(FirewallState s) =>
+    [
+        new("rules",     T("Rules ({0})", s.Rules.Count), Icons.Material.Filled.Rule,             Crumb: s.Backend),
+        new("ports",     T("Common ports"),              Icons.Material.Filled.Apps,             Crumb: s.Backend),
+        new("open",      T("Open a port"),               Icons.Material.Filled.LockOpen,         Crumb: s.Backend),
+        new("listening", T("Listening"),                 Icons.Material.Filled.SettingsEthernet, Crumb: s.Backend),
+    ];
+    private IReadOnlyList<ListeningPort> _listening = [];
+    private string? _error;
+    private bool    _loading;
+
+    // Common ports: the ports this server uses where Trion knows them, the usual ones otherwise. Name, Text and
+    // Warning are English and shown through T(...); the English name is also what goes into ufw's rule comment.
+    private sealed record Preset(string Name, string Icon, string Text, (int Port, string Protocol)[] Ports, string? Warning = null);
+    private IReadOnlyList<Preset> _presets = [];
+
+    private string?          _ports;
+    private FirewallProtocol _protocol = FirewallProtocol.Tcp;
+    private string?          _source;
+    private string?          _comment;
+
+    // Named services and app profiles, so their ports count as open
+    private static readonly Dictionary<string, (int Port, string Protocol)[]> Services = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ssh"] = [(22, "tcp")], ["OpenSSH"] = [(22, "tcp")],
+        ["http"] = [(80, "tcp")], ["https"] = [(443, "tcp"), (443, "udp")],
+        ["Nginx HTTP"] = [(80, "tcp")], ["Nginx HTTPS"] = [(443, "tcp")], ["Nginx Full"] = [(80, "tcp"), (443, "tcp")],
+        ["mysql"] = [(3306, "tcp")], ["dhcpv6-client"] = [(546, "udp")], ["mdns"] = [(5353, "udp")],
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Firewall.IsSupported) return;
+        _presets = BuildPresets();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _listening = Firewall.GetListeningPorts();
+            _state     = await Firewall.GetStateAsync(Disposing);
+            _error     = null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private List<Preset> BuildPresets()
+    {
+        var list = new List<Preset>();
+        if (Firewall.SshPorts is { Count: > 0 } ssh)
+            list.Add(new("SSH", Icons.Material.Filled.Terminal, "Remote login to this server. Keep it open, or you lock yourself out.",
+                [.. ssh.Select(p => (p, "tcp"))]));
+        if (Firewall.TrionPorts is { Count: > 0 } trion)
+            list.Add(new("Trion Control Panel", Icons.Material.Filled.Dashboard, "This panel, from other machines.",
+                [.. trion.Select(p => (p, "tcp"))]));
+
+        int http = 80, https = 443, mysql = 3306;
+        try
+        {
+            if (Infra is not null)
+            {
+                var web = Infra.GetWebServerSettings();
+                if (web.HttpPort  > 0) http  = web.HttpPort;
+                if (web.HttpsPort > 0) https = web.HttpsPort;
+                if (Infra.SupportsManagement && Infra.GetDatabaseOptions().Port is > 0 and var db) mysql = db;
+            }
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException) { }
+
+        list.Add(new("Website", Icons.Material.Filled.Language, "nginx: the website over HTTP and HTTPS.",
+            [(http, "tcp"), (https, "tcp")]));
+        list.Add(new("Database (MySQL)", Icons.Material.Filled.Storage, "Only when another machine needs the database directly.",
+            [(mysql, "tcp")],
+            "This lets every machine that can reach this server try to log in to MySQL. If only one machine needs it, open the port under Open a port, from that machine's address only."));
+        list.Add(new("WoW login (auth)", Icons.Material.Filled.Login, "The authserver players log in to (AzerothCore, TrinityCore 3.3.5, CMaNGOS, vMaNGOS).", [(3724, "tcp")]));
+        list.Add(new("WoW Battle.net login (bnet)", Icons.Material.Filled.Login,
+            "The bnetserver players log in to: TrinityCore master, Cataclysm Classic and Wotlk Classic, and ArgusCore (Battle.net 1119 and the login REST service 8081).",
+            [(1119, "tcp"), (8081, "tcp")]));
+        list.Add(new("WoW world", Icons.Material.Filled.Public, "The worldserver players play on.", [(8085, "tcp")]));
+        return list;
+    }
+
+    private static string PortsText(Preset p) =>
+        string.Join(", ", p.Ports.Select(x => x.Port).Distinct()) + " " + string.Join("/", p.Ports.Select(x => x.Protocol.ToUpperInvariant()).Distinct());
+
+    private async Task OpenPresetAsync(Preset p)
+    {
+        if (p.Warning is { } warning
+            && await Dialogs.ShowMessageBoxAsync(T("Open {0}", T(p.Name)), T(warning), yesText: T("Open from anywhere"), cancelText: T("Cancel")) != true)
+            return;
+        var missing = p.Ports.Where(x => _state is null || !IsOpen(_state, x.Port, x.Protocol)).Distinct().ToList();
+        var comment = _state?.Backend == "ufw" ? $"Trion: {p.Name}" : null;
+        await Run(T("Open {0}", T(p.Name)), async ct =>
+        {
+            foreach (var (port, protocol) in missing)
+                await Firewall.OpenAsync(port.ToString(), protocol == "udp" ? FirewallProtocol.Udp : FirewallProtocol.Tcp, null, comment, ct);
+        }, T("{0} is open ({1}).", T(p.Name), string.Join(", ", missing.Select(x => x.Port))));
+    }
+
+    // A whole sentence per case, so each language can word it its own way
+    private string StatusText(FirewallState s)
+    {
+        var zone = s.Zone is { } z ? " " + T("Zone: {0}.", z) : "";
+        if (!s.Active) return T("Off: every port a program opens is reachable. The rules take effect when it is switched on.") + zone;
+        return s.DefaultIncoming switch
+        {
+            "allow"  => T("On. Everything coming in that no rule allows is let in as well."),
+            "reject" => T("On. Everything coming in that no rule allows is refused."),
+            _        => T("On. Everything coming in that no rule allows is dropped."),
+        } + zone;
+    }
+
+    private static bool IsOpen(FirewallState s, int port, string protocol) =>
+        s.Rules.Any(r => r.Opens(port, protocol)
+                      || r.Action is "allow" or "limit" && r.Service is { } name
+                         && Services.TryGetValue(name, out var ports) && ports.Contains((port, protocol)));
+
+    private static string? KnownName(int port, string protocol) => (port, protocol) switch
+    {
+        (22, "tcp")   => "SSH",
+        (80, "tcp")   => "HTTP",
+        (443, _)      => "HTTPS",
+        (3306, "tcp") => "MySQL",
+        (3724, "tcp") => "WoW auth",
+        (8085, "tcp") => "WoW world",
+        (1119, "tcp") => "WoW Battle.net login",
+        (8081, "tcp") => "WoW login REST",
+        (53, _)       => "DNS",
+        _             => null,
+    };
+
+    private void Prefill(ListeningPort p)
+    {
+        _ports    = p.Port.ToString();
+        _protocol = p.Protocol == "udp" ? FirewallProtocol.Udp : FirewallProtocol.Tcp;
+        Nav.NavigateTo("firewall?tab=open");
+        Snackbar.Add(T("Port {0} is filled in.", p.Port), Severity.Info);
+    }
+
+    private async Task EnableAsync()
+    {
+        var keep = string.Join(", ", Firewall.AccessPorts);
+        var text = Firewall.AccessPorts.Count > 0
+            ? T("Trion opens SSH and its own port first ({0}), so you stay connected. Everything else that no rule allows is then blocked.", keep)
+            : T("Everything that no rule allows is then blocked.");
+        if (_state?.Other is { } other)
+            text = T("{0} also guards this server, and two firewalls decide over the same traffic. Remove it first if you can.", other) + " " + text;
+        if (await Dialogs.ShowMessageBoxAsync(T("Switch the firewall on"), text, yesText: _state?.Other is null ? T("Switch on") : T("Switch on anyway"), cancelText: T("Cancel")) == true)
+            await Run(T("Switch on"), Firewall.EnableAsync);
+    }
+
+    private Task RestartAsync() =>
+        Run(T("Restart"), Firewall.RestartAsync, _state?.Backend == "ufw" ? T("ufw reloaded its rules.") : T("firewalld restarted and loaded its rules again."));
+
+    private async Task EditAsync(FirewallRule r)
+    {
+        var dialog = await Dialogs.ShowAsync<FirewallRuleDialog>(T("Edit port {0}", r.Ports),
+            new DialogParameters<FirewallRuleDialog> { { d => d.Rule, r }, { d => d.Backend, _state?.Backend } },
+            new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        if (await dialog.Result is not { Canceled: false, Data: FirewallRuleDialog.Values v }) return;
+        await Run(T("Change port {0}", r.Ports), ct => Firewall.UpdateAsync(r, v.Ports, v.Protocol, v.Source, v.Comment, ct), T("Port {0} is changed.", v.Ports));
+    }
+
+    private async Task DisableAsync()
+    {
+        if (await Dialogs.ShowMessageBoxAsync(T("Switch the firewall off"),
+                T("Every port a program opens becomes reachable from the network. The rules stay for when you switch it on again."),
+                yesText: T("Switch off"), cancelText: T("Cancel")) == true)
+            await Run(T("Switch off"), Firewall.DisableAsync);
+    }
+
+    private async Task OpenAsync()
+    {
+        var port = _ports!.Trim();
+        var done = string.IsNullOrWhiteSpace(_source) ? T("Port {0} is open from anywhere.", port) : T("Port {0} is open from {1}.", port, _source.Trim());
+        if (await Run(T("Open {0}", port), ct => Firewall.OpenAsync(_ports!, _protocol, _source, _comment, ct), done))
+        {
+            _ports = _source = _comment = null;
+        }
+    }
+
+    private async Task CloseAsync(FirewallRule r)
+    {
+        var what = r.Ports is not null ? T("port {0}", r.Ports) : r.Service ?? r.Text;
+        var ok = r.KeepsAccess
+            ? await Dialogs.ShowMessageBoxAsync(T("This rule keeps the server reachable"),
+                T("It opens SSH or the port Trion is reached on ({0}). Closing {1} can lock you and Trion out of this server.", string.Join(", ", Firewall.AccessPorts), what),
+                yesText: T("Close anyway"), cancelText: T("Keep it"))
+            : await Dialogs.ShowMessageBoxAsync(T("Close"), r.Source is { } src ? T("Close {0} from {1}?", what, src) : T("Close {0}?", what), yesText: T("Close"), cancelText: T("Cancel"));
+        if (ok == true) await Run(T("Close {0}", what), ct => Firewall.CloseAsync(r, ct), T("Closed {0}.", what));
+    }
+
+    private async Task<bool> Run(string action, Func<CancellationToken, Task> op, string? done = null)
+    {
+        // The page reads the firewall again before it says "done", so what it says and shows agree
+        Exception? error = null;
+        var ok = await RunAsync(async () => { await op(Disposing); await LoadAsync(); }, ex => error = ex);
+        if (error is not null)
+        {
+            await LoadAsync();
+            Snackbar.Add(T("{0} failed: {1}", action, error.Message), Severity.Error);
+        }
+        else if (ok) Snackbar.Add(done ?? T("{0}: done.", action), Severity.Success);
+        return ok;
+    }
+}
