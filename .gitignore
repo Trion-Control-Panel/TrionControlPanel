@@ -161,3 +161,13 @@ milestones_with_description.csv
 newplan.md
 plan.md
 /webserver
+
+# ================================
+# Keys and certificates: never in the repository
+# ================================
+*.pfx
+*.p12
+*.pem
+*.key
+installer/certs/thumbprint.txt
+.install-token
