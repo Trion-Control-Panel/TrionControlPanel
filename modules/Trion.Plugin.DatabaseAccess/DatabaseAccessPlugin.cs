@@ -31,7 +31,10 @@ public sealed class DatabaseAccessPlugin : ITrionPlugin
     {
         // One for the whole host: it keeps what it found about each server for a short while.
         // IGameServers (which servers there are, Trion's MySQL login) is the host's.
-        services.AddSingleton<IGameAccounts, GameAccountsService>();
+        // The same object answers for accounts and for bans, tickets and who is online (SDK 2.14)
+        services.AddSingleton<GameAccountsService>();
+        services.AddSingleton<IGameAccounts>(sp => sp.GetRequiredService<GameAccountsService>());
+        services.AddSingleton<IGameModeration>(sp => sp.GetRequiredService<GameAccountsService>());
 
         // Next to Server Control's pages (Game servers 15, Database and web 16, Custom servers 17)
         navRegistry.RegisterSettingsTab(new PluginSettingsTab(
