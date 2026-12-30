@@ -172,3 +172,6 @@ plan.md
 installer/certs/thumbprint.txt
 .install-token
 installer/certs/*.cer
+
+# The SDK packed for the modules (dotnet pack, see modules/README.md)
+trion-local-nuget-feed/

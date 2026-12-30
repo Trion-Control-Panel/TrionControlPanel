@@ -20,14 +20,25 @@ Trion and talks to the host only through the SDK in this repository (`src/Trion.
 
 Trion is available in English, German and Romanian.
 
+The source of these modules is in [`modules/`](../modules/), one folder each. The Repack Installer
+and the Server Builder are not part of this repository.
+
 ## Writing a module
 
 A module is a Razor class library that references `Trion.Plugins.Sdk` as a NuGet package and
 nothing else of Trion:
 
 ```bash
-dotnet pack src/Trion.Plugins.Sdk -c Release -o ../trion-local-nuget-feed
+# from the repository root: the SDK as a package, where the modules look for it
+dotnet pack src/Trion.Plugins.Sdk -c Release -o modules/trion-local-nuget-feed
+
+# build a module; the optional property copies the DLL into a Trion's plugins folder
+dotnet build modules/Trion.Plugin.Dashboard -c Release -p:TrionWebPluginsDir=<Trion.Web>/plugins
 ```
+
+After changing the SDK without raising its version, delete
+`~/.nuget/packages/trion.plugins.sdk/<version>` before packing again, or the old copy is used.
+Each module in [`modules/`](../modules/) is a working example.
 
 A module carries no CSS of its own: it is built from the SDK's components and MudBlazor, so it
 looks like Trion. Trion loads a module only when its file is approved by the owner in Modules, or
