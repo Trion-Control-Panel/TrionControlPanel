@@ -5,13 +5,20 @@ After=network.target
 
 [Service]
 Type=simple
-ExecStart=/opt/trion/Trion.Agent
+ExecStart=/opt/trion/agent/Trion.Agent
 Restart=on-failure
 RestartSec=5
 
-# Runtime socket directory — creates /run/trion/ with 0700 permissions
+# Root, but with the trion group: /run/trion and the socket (0660) are root:trion, so
+# Trion.Web (User=trion) can connect and nobody else can
+Group=trion
+
+# Runtime socket directory: /run/trion/, 0750
 RuntimeDirectory=trion
 RuntimeDirectoryMode=0750
+
+# Logs: /opt is read-only here, so systemd gives the agent /var/log/trion/agent ($LOGS_DIRECTORY)
+LogsDirectory=trion/agent
 
 # Read the HMAC shared key from a secrets file (mode 0600 owned by root)
 EnvironmentFile=-/etc/trion/agent-secrets

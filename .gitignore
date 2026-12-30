@@ -171,3 +171,4 @@ plan.md
 *.key
 installer/certs/thumbprint.txt
 .install-token
+installer/certs/*.cer

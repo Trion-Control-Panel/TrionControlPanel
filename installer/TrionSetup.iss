@@ -1,41 +1,54 @@
 ; ============================================================
 ;  Trion Control Panel — Inno Setup 6.7
-;  Modern dark theme — compact 540×420, no wizard chrome
+;  Compact 540×420, single-page wizard, stock colors
 ;  Code-signed with installer\certs\TrionCodeSign.cer
-;  Installs to %APPDATA%\Trion — no UAC required
+;
+;  Installs Trion Control Panel for Windows: Trion.Web (self-contained, no .NET
+;  runtime needed) as the "TrionWeb" Windows service on http://localhost:57001,
+;  and Trion.exe, its window (WebView2, tray icon, notifications). Program Files,
+;  so it needs admin rights. Trion.Web keeps its data in its own folder (settings,
+;  modules, portable MySQL, repacks) and updates itself from signed releases, so
+;  this installer is only for the first install (and repairs).
+;
+;  It replaces Trion Desktop (the WPF app, retired). An old per-user Desktop
+;  install is detected: its Trion.Desktop.exe becomes a copy of Trion.exe, so its
+;  shortcuts and its self-updater (which runs this installer with /update=1 and
+;  then starts that exe) open the new app. Its data stays where it is.
 ; ============================================================
 
 #define AppName       "Trion Control Panel"
-; AppVersion is injected by build-installer.ps1 via /DAppVersion=X.X.X.X
-; The #ifndef guard lets the command-line value take precedence when ISCC
-; is invoked through the build script; the literal below is the fallback.
+; AppVersion and SourceDir are injected by build-installer.ps1:
+;   ISCC /DSourceDir="C:\...\dist\TrionWeb-X-windows" /DAppVersion=X.X.X.X TrionSetup.iss
 #ifndef AppVersion
-  #define AppVersion "0.0.0.0"
+  #define AppVersion   "0.5.0.44"
+#endif
+#ifndef SourceDir
+  #define SourceDir "..\dist\TrionWeb-" + AppVersion + "-windows"
 #endif
 #define AppPublisher  "FlyingPhoenix"
-#define AppExeName    "Trion.Desktop.exe"
-#define AppURL        "https://flying-phoenix.dev/"
-#define AppSupportURL "https://flying-phoenix.dev/support"
-
-; SourceDir / AppVersion can be overridden from the command line:
-;   ISCC /DSourceDir="C:\...\publish" /DAppVersion=0.5.1 TrionSetup.iss
-#ifndef SourceDir
-  #define SourceDir "..\src\Trion.Desktop\bin\Release\net10.0-windows10.0.17763.0"
-#endif
+#define AppExeName    "Trion.exe"
+#define ServiceName   "TrionWeb"
+#define ServiceUrl    "http://localhost:57001"
+#define AppURL        "https://github.com/Trion-Control-Panel/TrionControlPanel"
+#define AppSupportURL "https://github.com/Trion-Control-Panel/TrionControlPanel"
+; The retired Trion Desktop's AppId (a per-user install in %APPDATA%\Trion)
+#define OldDesktopId  "{F3A2D1B0-7C4E-4F8A-9B5C-2E6D3A1F8E7D}"
 
 [Setup]
-AppId                              = {{F3A2D1B0-7C4E-4F8A-9B5C-2E6D3A1F8E7D}
+AppId                              = {{7E1C4B2A-5D93-4F6E-A8B0-3C2D9E4F1A6B}
 AppName                            = {#AppName}
 AppVersion                         = {#AppVersion}
 AppPublisher                       = {#AppPublisher}
 AppPublisherURL                    = {#AppURL}
 AppSupportURL                      = {#AppSupportURL}
 AppUpdatesURL                      = {#AppURL}
-DefaultDirName                     = {userappdata}\Trion
+DefaultDirName                     = {autopf}\Trion
 DefaultGroupName                   = {#AppName}
 DisableProgramGroupPage            = yes
-PrivilegesRequired                 = lowest
-PrivilegesRequiredOverridesAllowed = dialog
+PrivilegesRequired                 = admin
+ArchitecturesAllowed               = x64compatible
+ArchitecturesInstallIn64BitMode    = x64compatible
+CloseApplications                  = no
 OutputDir                          = ..\Build
 OutputBaseFilename                 = TrionSetup-{#AppVersion}
 SetupIconFile                      = ..\res\icons\trion-logo\trion.ico
@@ -43,6 +56,9 @@ WizardImageFile                    = Assets\WizardSidebar.bmp
 WizardSmallImageFile               = Assets\WizardSmall.bmp
 Compression                        = lzma2/ultra64
 SolidCompression                   = yes
+; LZMA2 in several threads (one block each) in a process of its own: the build machine's cores, not one
+LZMANumBlockThreads                = 4
+LZMAUseSeparateProcess             = yes
 WizardStyle                        = modern
 WizardSizePercent                  = 100
 ShowLanguageDialog                 = no
@@ -59,11 +75,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "german";  MessagesFile: "compiler:Languages\German.isl"
 
 [Files]
-Source: "{#SourceDir}\{#AppExeName}";     DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\Trion.Updater.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourceDir}\appsettings.json";  DestDir: "{app}"; Flags: ignoreversion onlyifdoesntexist skipifsourcedoesntexist
-Source: "{#SourceDir}\Resources\Localization\Strings.en-US.json"; DestDir: "{app}\Resources\Localization"; Flags: ignoreversion onlyifdoesntexist skipifsourcedoesntexist
-Source: "{#SourceDir}\Resources\Localization\Strings.de-DE.json"; DestDir: "{app}\Resources\Localization"; Flags: ignoreversion onlyifdoesntexist skipifsourcedoesntexist
+; Everything package-trion-web.ps1 staged (Trion.Web, updater\, Trion.exe) but the settings file
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "appsettings.json"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The user's settings survive a reinstall
+Source: "{#SourceDir}\appsettings.json"; DestDir: "{app}"; Flags: onlyifdoesntexist
 Source: "certs\TrionCodeSign.cer"; DestDir: "{tmp}"; Flags: ignoreversion deleteafterinstall skipifsourcedoesntexist
 
 [Icons]
@@ -72,68 +87,44 @@ Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}";     Filename: "{app}\{#AppExeName}"
 
 [Run]
-Filename: "certutil.exe"; Parameters: "-user -addstore TrustedPublisher ""{tmp}\TrionCodeSign.cer"""; Flags: runhidden waituntilterminated skipifdoesntexist; StatusMsg: "Trusting Trion certificate..."
-Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName,'&','&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "certutil.exe"; Parameters: "-addstore TrustedPublisher ""{tmp}\TrionCodeSign.cer"""; Flags: runhidden waituntilterminated skipifdoesntexist; StatusMsg: "Trusting Trion certificate..."
+Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName,'&','&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{#AppSupportURL}"; Description: "Support Trion development"; Flags: postinstall skipifsilent shellexec unchecked
 
 [UninstallRun]
-Filename: "certutil.exe"; Parameters: "-user -delstore TrustedPublisher ""CN=FlyingPhoenix Code Signing"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveCert"
+Filename: "taskkill.exe"; Parameters: "/IM ""{#AppExeName}"" /F"; Flags: runhidden waituntilterminated; RunOnceId: "StopWindow"
+Filename: "sc.exe"; Parameters: "stop {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "StopService"
+Filename: "powershell.exe"; Parameters: "-NoProfile -Command ""(Get-Service {#ServiceName} -ErrorAction SilentlyContinue).WaitForStatus('Stopped','00:00:30')"""; Flags: runhidden waituntilterminated; RunOnceId: "WaitService"
+Filename: "sc.exe"; Parameters: "delete {#ServiceName}"; Flags: runhidden waituntilterminated; RunOnceId: "DeleteService"
+Filename: "taskkill.exe"; Parameters: "/IM Trion.Agent.exe /F"; Flags: runhidden waituntilterminated; RunOnceId: "StopAgent"
+Filename: "certutil.exe"; Parameters: "-delstore TrustedPublisher ""CN=FlyingPhoenix Code Signing"""; Flags: runhidden waituntilterminated; RunOnceId: "RemoveCert"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{userappdata}\Trion\logs"
-Type: filesandordirs; Name: "{userappdata}\Trion\cache"
+Type: filesandordirs; Name: "{app}\logs"
+Type: filesandordirs; Name: "{app}\Logs"
 
 ; ============================================================
 ;  [Code]
 ;
-;  Modern dark design — TrionBlue palette (BGR COLORREF):
-;    BG_PRIMARY   #141414  $141414  main content
-;    BG_SECONDARY #1C1C1C  $1C1C1C  header / button-bar
-;    BG_ELEVATED  #2C2C2C  $2C2C2C  raised card / hero
-;    BG_INPUT     #242424  $242424  text inputs
-;    BG_BORDER    #2E2E2E  $2E2E2E  separator lines
-;    FG_PRIMARY   #E8E8E8  $E8E8E8  primary text
-;    FG_SECONDARY #9A9A9A  $9A9A9A  description text
-;    FG_MUTED     #6A6A6A  $6A6A6A  hints / version
-;    ACCENT_CYAN  #00D4FF  $FFD400  accent (BGR reversed)
-;
 ;  Page flow:
 ;    [OptionsPage]  ←  our custom page (replaces 4 default wizard pages)
-;    [wpInstalling] ←  styled cyan progress bar
+;    [wpInstalling] ←  default progress bar
 ;    [wpFinished]   ←  custom completion message + support link
 ; ============================================================
 [Code]
 
-const
-  BG_PRIMARY   = $141414;
-  BG_SECONDARY = $1C1C1C;
-  BG_ELEVATED  = $2C2C2C;
-  BG_INPUT     = $242424;
-  BG_BORDER    = $2E2E2E;
-  FG_PRIMARY   = $E8E8E8;
-  FG_SECONDARY = $9A9A9A;
-  FG_MUTED     = $6A6A6A;
-  ACCENT_CYAN  = $FFD400;
-
-  PBM_SETBKCOLOR  = $2001;
-  PBM_SETBARCOLOR = $0408;
-
 var
   UpdateMode:    Boolean;
+  AutoUpdate:    Boolean;
+  OldDesktop:    Boolean;
   DeleteAllData: Boolean;
   OptionsPage:   TWizardPage;
   DirEditCtrl:   TNewEdit;
   DeskIconChk:   TNewCheckBox;
   StartMenuChk:  TNewCheckBox;
-
-// ── Win32 / UxTheme ───────────────────────────────────────────────────────────
-function SendMessage(hWnd, Msg, wParam, lParam: Integer): Integer;
-  external 'SendMessageW@user32.dll stdcall';
-
-// Strip visual-style theming from a control (needed so PBM_SETBARCOLOR works).
-// ('','') = no theme; ('DarkMode_Explorer','') = dark button rendering on Win10+
-function SetWindowTheme(hWnd: Integer; pszSubAppName, pszSubIdList: String): Integer;
-  external 'SetWindowTheme@uxtheme.dll stdcall';
+  AutoStartChk:  TNewCheckBox;
+  TakeoverChk:   TNewCheckBox;
+  DownloadPage:  TDownloadWizardPage;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 procedure OpenUrl(Url: String);
@@ -165,18 +156,149 @@ begin
   until (V1 = '') and (V2 = '');
 end;
 
-// ── Base theme — applied once at form creation ────────────────────────────────
+function RunHidden(const Exe, Params: String): Integer;
+begin
+  if not Exec(Exe, Params, '', SW_HIDE, ewWaitUntilTerminated, Result) then Result := -1;
+end;
+
+// ── The TrionWeb service ──────────────────────────────────────────────────────
+function ServiceExists(): Boolean;
+begin
+  Result := RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\{#ServiceName}');
+end;
+
+// Stops it and waits until it has (Trion.Web saves and closes its database connections)
+procedure StopService();
+begin
+  if not ServiceExists() then Exit;
+  RunHidden('sc.exe', 'stop {#ServiceName}');
+  RunHidden('powershell.exe', '-NoProfile -Command "(Get-Service {#ServiceName} -ErrorAction SilentlyContinue).WaitForStatus(''Stopped'',''00:00:45'')"');
+  // Trion stops its agent itself; one left behind by a crash would keep the agent folder's files locked
+  RunHidden('taskkill.exe', '/IM Trion.Agent.exe /F');
+end;
+
+// Creates (or points again at this folder) and starts it: automatic start, LocalSystem, restarts after a crash
+procedure InstallAndStartService();
+var BinPath: String;
+begin
+  BinPath := '"\"' + ExpandConstant('{app}\Trion.Web.exe') + '\" --urls {#ServiceUrl}"';
+  if ServiceExists() then
+    RunHidden('sc.exe', 'config {#ServiceName} binPath= ' + BinPath + ' start= auto')
+  else
+    RunHidden('sc.exe', 'create {#ServiceName} binPath= ' + BinPath + ' start= auto DisplayName= "{#AppName}"');
+  RunHidden('sc.exe', 'description {#ServiceName} "Trion Control Panel: WoW servers, modules and its web page on {#ServiceUrl}. Opened by Trion.exe."');
+  RunHidden('sc.exe', 'failure {#ServiceName} reset= 86400 actions= restart/5000/restart/10000/restart/30000');
+  RunHidden('sc.exe', 'start {#ServiceName}');
+end;
+
+// ── WebView2 runtime (Trion.exe's window) ─────────────────────────────────────
+// Windows 11 and current Windows 10 have it; Windows Server and older Windows 10 may not.
+function WebView2Installed(): Boolean;
+var Version: String;
+begin
+  Result :=
+    (RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) or
+     RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version))
+    and (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+function EnsureWebView2(): String;
+var ResultCode: Integer;
+begin
+  Result := '';
+  if WebView2Installed() then Exit;
+
+  DownloadPage.Clear;
+  DownloadPage.Add('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'MicrosoftEdgeWebview2Setup.exe', '');
+  DownloadPage.SetText('Downloading the Microsoft Edge WebView2 Runtime...', '');
+  DownloadPage.Show;
+  try
+    try
+      DownloadPage.Download;
+    except
+      Result := 'The Microsoft Edge WebView2 Runtime (for the Trion window) could not be downloaded. Check the internet connection and try again.';
+      Exit;
+    end;
+  finally
+    DownloadPage.Hide;
+  end;
+
+  if not Exec(ExpandConstant('{tmp}\MicrosoftEdgeWebview2Setup.exe'), '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+     or (ResultCode <> 0) then
+    Result := 'The Microsoft Edge WebView2 Runtime could not be installed (exit code ' + IntToStr(ResultCode) + ').';
+end;
+
+// ── The retired Trion Desktop ─────────────────────────────────────────────────
+// A folder that holds Trion Desktop: its program or its settings file
+function IsDesktopDir(const Dir: String): Boolean;
+begin
+  Result := (Dir <> '') and (FileExists(AddBackslash(Dir) + 'Trion.Desktop.exe') or FileExists(AddBackslash(Dir) + 'Settings.db'));
+end;
+
+// Its setup installed it per user (HKCU, %APPDATA%\Trion) or, when chosen in its dialog, for all users (HKLM). This
+// setup runs elevated, so HKCU can be an administrator's and not the user's who installed it: then every profile's
+// AppData\Roaming\Trion is looked at too.
+function OldDesktopDir(): String;
+var
+  Key:      String;
+  Profiles: TArrayOfString;
+  Profile:  String;
+  I:        Integer;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#OldDesktopId}_is1';
+  Result := '';
+  if not (RegQueryStringValue(HKCU, Key, 'InstallLocation', Result) and IsDesktopDir(Result)) then
+    if not (RegQueryStringValue(HKLM64, Key, 'InstallLocation', Result) and IsDesktopDir(Result)) then
+      if not (RegQueryStringValue(HKLM32, Key, 'InstallLocation', Result) and IsDesktopDir(Result)) then
+      begin
+        Result := '';
+        if RegGetSubkeyNames(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList', Profiles) then
+          for I := 0 to GetArrayLength(Profiles) - 1 do
+            if (Result = '') and RegQueryStringValue(HKLM64, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + Profiles[I],
+                                                     'ProfileImagePath', Profile) then
+            begin
+              StringChangeEx(Profile, '%SystemDrive%', ExpandConstant('{sd}'), True);
+              if IsDesktopDir(AddBackslash(Profile) + 'AppData\Roaming\Trion') then
+                Result := AddBackslash(Profile) + 'AppData\Roaming\Trion';
+            end;
+      end;
+  Result := RemoveBackslashUnlessRoot(Result);
+end;
+
+// This Trion has run before here (set up, or asked about Trion Desktop already): nothing to take over then
+function TrionAlreadyHere(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\settings.db')) or FileExists(ExpandConstant('{app}\trion-db.json')) or
+            FileExists(ExpandConstant('{app}\desktop-takeover.done.json'));
+end;
+
+// A note for Trion's setup wizard, which shows what Trion Desktop has and moves what the user keeps (DesktopTakeover)
+procedure WriteTakeoverNote();
+var Dir: String;
+begin
+  Dir := OldDesktopDir();
+  if (Dir = '') or TrionAlreadyHere() then Exit;
+  StringChangeEx(Dir, '\', '\\', True);
+  StringChangeEx(Dir, '"', '\"', True);
+  SaveStringToFile(ExpandConstant('{app}\desktop-takeover.json'), '{"path": "' + Dir + '"}', False);
+end;
+
+// Its exe becomes the new window, so its shortcuts and its own updater (which starts it after running this
+// installer) open Trion Control Panel; Trion.exe finds the service from anywhere. Its data is left alone.
+procedure PointOldDesktopHere();
+var Dir: String; ResultCode: Integer;
+begin
+  Dir := OldDesktopDir();
+  if (Dir = '') or not FileExists(Dir + '\Trion.Desktop.exe') then Exit;
+  Exec('taskkill.exe', '/IM "Trion.Desktop.exe" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  CopyFile(ExpandConstant('{app}\{#AppExeName}'), Dir + '\Trion.Desktop.exe', False);
+end;
+
+// ── Base setup — applied once at form creation ────────────────────────────────
 procedure ApplyBaseTheme();
 begin
-  // WizardForm.Color = BG_SECONDARY so the button-bar area (below InnerPage)
-  // matches the header, giving a consistent dark frame.
-  WizardForm.Color      := BG_SECONDARY;
-  WizardForm.Font.Name  := 'Segoe UI';
-  WizardForm.Font.Size  := 9;
-  WizardForm.Font.Color := FG_PRIMARY;
-
-  // Header strip
-  WizardForm.MainPanel.Color  := BG_SECONDARY;
+  WizardForm.Font.Name := 'Segoe UI';
+  WizardForm.Font.Size := 9;
 
   // Hide IS6 default page-name labels and BMP images — replaced by custom header
   WizardForm.PageNameLabel.Visible        := False;
@@ -187,27 +309,6 @@ begin
   // Remove Win95-style bevel separators
   WizardForm.Bevel.Visible  := False;
   WizardForm.Bevel1.Visible := False;
-
-  // Inner content notebook — all named pages dark.
-  // IS6 Pascal Script does not expose TNewNotebook.PageCount; access each
-  // page through its named TWizardForm property instead.
-  WizardForm.InnerPage.Color                := BG_PRIMARY;
-  WizardForm.SelectDirPage.Color            := BG_PRIMARY;
-  WizardForm.SelectComponentsPage.Color     := BG_PRIMARY;
-  WizardForm.SelectTasksPage.Color          := BG_PRIMARY;
-  WizardForm.ReadyPage.Color                := BG_PRIMARY;
-  WizardForm.InstallingPage.Color           := BG_PRIMARY;
-
-  // Welcome / Finished outer pages (IS6 keeps these separate from InnerPage)
-  WizardForm.WelcomePage.Color  := BG_PRIMARY;
-  WizardForm.FinishedPage.Color := BG_PRIMARY;
-  WizardForm.RunList.Color      := BG_PRIMARY;
-  WizardForm.RunList.Font.Color := FG_PRIMARY;
-
-  // Nav buttons — dark mode rendering (Win10 1809+; falls back to classic)
-  SetWindowTheme(WizardForm.BackButton.Handle,   'DarkMode_Explorer', '');
-  SetWindowTheme(WizardForm.NextButton.Handle,   'DarkMode_Explorer', '');
-  SetWindowTheme(WizardForm.CancelButton.Handle, 'DarkMode_Explorer', '');
 end;
 
 // ── Persistent brand strip inside MainPanel ───────────────────────────────────
@@ -224,7 +325,6 @@ begin
   TrionLbl.Font.Name  := 'Segoe UI';
   TrionLbl.Font.Size  := 13;
   TrionLbl.Font.Style := [fsBold];
-  TrionLbl.Font.Color := ACCENT_CYAN;
   TrionLbl.AutoSize   := True;
   TrionLbl.Left       := ScaleX(20);
   TrionLbl.Top        := ScaleY(14);
@@ -234,7 +334,6 @@ begin
   SubLbl.Caption    := 'Control Panel';
   SubLbl.Font.Name  := 'Segoe UI';
   SubLbl.Font.Size  := 9;
-  SubLbl.Font.Color := FG_SECONDARY;
   SubLbl.AutoSize   := True;
   SubLbl.Left       := ScaleX(80);
   SubLbl.Top        := ScaleY(18);
@@ -247,21 +346,11 @@ begin
   BottomLine.Height     := 1;
   BottomLine.Top        := WizardForm.MainPanel.ClientHeight - 1;
   BottomLine.BevelOuter := bvNone;
-  BottomLine.Color      := BG_BORDER;
 end;
 
 // ── Custom "Welcome + Options" page ──────────────────────────────────────────
 // Inserted after wpWelcome (which is skipped).
 // Replaces:  wpWelcome · wpSelectDir · wpSelectComponents · wpSelectTasks · wpReady
-//
-// Visual layout (inside SurfaceHeight ≈ 290 px):
-//   0 .. 87   Hero panel  — app name, version badge, tagline
-//   88        1 px divider
-//   96 ..108  "Install location" label
-//  112 ..137  Directory path edit (full width - 48 px margin)
-//  148 ..160  "Shortcuts" label
-//  164 ..183  Desktop icon checkbox
-//  188 ..207  Start Menu checkbox
 procedure BuildOptionsPage();
 var
   PW:          Integer;
@@ -274,7 +363,6 @@ var
   OptLbl:      TLabel;
 begin
   OptionsPage := CreateCustomPage(wpWelcome, '', '');
-  OptionsPage.Surface.Color := BG_PRIMARY;
   PW := OptionsPage.SurfaceWidth;
 
   // ── Hero zone ─────────────────────────────────────────────────────────────
@@ -285,7 +373,6 @@ begin
   Hero.Width      := PW;
   Hero.Height     := ScaleY(88);
   Hero.BevelOuter := bvNone;
-  Hero.Color      := BG_ELEVATED;
 
   AppNameLbl            := TLabel.Create(OptionsPage);
   AppNameLbl.Parent     := Hero;
@@ -293,7 +380,6 @@ begin
   AppNameLbl.Font.Name  := 'Segoe UI';
   AppNameLbl.Font.Size  := 18;
   AppNameLbl.Font.Style := [fsBold];
-  AppNameLbl.Font.Color := FG_PRIMARY;
   AppNameLbl.AutoSize   := True;
   AppNameLbl.Left       := ScaleX(24);
   AppNameLbl.Top        := ScaleY(16);
@@ -303,17 +389,18 @@ begin
   VerLbl.Caption    := 'v{#AppVersion}';
   VerLbl.Font.Name  := 'Segoe UI';
   VerLbl.Font.Size  := 9;
-  VerLbl.Font.Color := ACCENT_CYAN;
   VerLbl.AutoSize   := True;
   VerLbl.Left       := ScaleX(24);
   VerLbl.Top        := ScaleY(52);
 
   TagLbl            := TLabel.Create(OptionsPage);
   TagLbl.Parent     := Hero;
-  TagLbl.Caption    := 'WoW emulator management suite';
+  if OldDesktop then
+    TagLbl.Caption  := 'Replaces Trion Desktop (its data can be taken over)'
+  else
+    TagLbl.Caption  := 'WoW emulator management suite';
   TagLbl.Font.Name  := 'Segoe UI';
   TagLbl.Font.Size  := 9;
-  TagLbl.Font.Color := FG_MUTED;
   TagLbl.AutoSize   := True;
   TagLbl.Left       := ScaleX(100);
   TagLbl.Top        := ScaleY(53);
@@ -326,15 +413,13 @@ begin
   Sep.Width      := PW;
   Sep.Height     := 1;
   Sep.BevelOuter := bvNone;
-  Sep.Color      := BG_BORDER;
 
   // ── Install location ──────────────────────────────────────────────────────
   DirLbl            := TLabel.Create(OptionsPage);
   DirLbl.Parent     := OptionsPage.Surface;
-  DirLbl.Caption    := 'Install location';
+  DirLbl.Caption    := 'Install location (Trion keeps its servers and data here too)';
   DirLbl.Font.Name  := 'Segoe UI';
   DirLbl.Font.Size  := 9;
-  DirLbl.Font.Color := FG_SECONDARY;
   DirLbl.AutoSize   := True;
   DirLbl.Left       := ScaleX(24);
   DirLbl.Top        := ScaleY(104);
@@ -346,19 +431,15 @@ begin
   DirEditCtrl.Width      := PW - ScaleX(48);
   DirEditCtrl.Height     := ScaleY(24);
   DirEditCtrl.Text       := WizardDirValue();
-  DirEditCtrl.Color      := BG_INPUT;
-  DirEditCtrl.Font.Color := FG_PRIMARY;
   DirEditCtrl.Font.Name  := 'Segoe UI';
   DirEditCtrl.Font.Size  := 9;
-  SetWindowTheme(DirEditCtrl.Handle, 'DarkMode_Explorer', '');
 
-  // ── Shortcut options ──────────────────────────────────────────────────────
+  // ── Options ───────────────────────────────────────────────────────────────
   OptLbl            := TLabel.Create(OptionsPage);
   OptLbl.Parent     := OptionsPage.Surface;
-  OptLbl.Caption    := 'Shortcuts';
+  OptLbl.Caption    := 'Options';
   OptLbl.Font.Name  := 'Segoe UI';
   OptLbl.Font.Size  := 9;
-  OptLbl.Font.Color := FG_SECONDARY;
   OptLbl.AutoSize   := True;
   OptLbl.Left       := ScaleX(24);
   OptLbl.Top        := ScaleY(160);
@@ -370,11 +451,7 @@ begin
   DeskIconChk.Top          := ScaleY(178);
   DeskIconChk.Width        := PW - ScaleX(48);
   DeskIconChk.Height       := ScaleY(20);
-  DeskIconChk.Color        := BG_PRIMARY;
-  DeskIconChk.Font.Color   := FG_PRIMARY;
-  DeskIconChk.ParentColor  := False;
-  DeskIconChk.Checked      := False;
-  SetWindowTheme(DeskIconChk.Handle, 'DarkMode_Explorer', '');
+  DeskIconChk.Checked      := True;
 
   StartMenuChk             := TNewCheckBox.Create(OptionsPage);
   StartMenuChk.Parent      := OptionsPage.Surface;
@@ -383,11 +460,27 @@ begin
   StartMenuChk.Top         := ScaleY(202);
   StartMenuChk.Width       := PW - ScaleX(48);
   StartMenuChk.Height      := ScaleY(20);
-  StartMenuChk.Color       := BG_PRIMARY;
-  StartMenuChk.Font.Color  := FG_PRIMARY;
-  StartMenuChk.ParentColor := False;
   StartMenuChk.Checked     := True;
-  SetWindowTheme(StartMenuChk.Handle, 'DarkMode_Explorer', '');
+
+  AutoStartChk             := TNewCheckBox.Create(OptionsPage);
+  AutoStartChk.Parent      := OptionsPage.Surface;
+  AutoStartChk.Caption     := 'Start the Trion window with Windows (in the tray)';
+  AutoStartChk.Left        := ScaleX(24);
+  AutoStartChk.Top         := ScaleY(226);
+  AutoStartChk.Width       := PW - ScaleX(48);
+  AutoStartChk.Height      := ScaleY(20);
+  AutoStartChk.Checked     := True;
+
+  // Trion Desktop found: the setup wizard offers to take over its repacks, databases and game data
+  TakeoverChk              := TNewCheckBox.Create(OptionsPage);
+  TakeoverChk.Parent       := OptionsPage.Surface;
+  TakeoverChk.Caption      := 'Take over Trion Desktop''s repacks, databases and game data';
+  TakeoverChk.Left         := ScaleX(24);
+  TakeoverChk.Top          := ScaleY(250);
+  TakeoverChk.Width        := PW - ScaleX(48);
+  TakeoverChk.Height       := ScaleY(20);
+  TakeoverChk.Checked      := True;
+  TakeoverChk.Visible      := OldDesktop;
 end;
 
 // ── Finished page — custom completion content ─────────────────────────────────
@@ -403,13 +496,11 @@ var
 begin
   // Override IS6's generic finished text
   WizardForm.FinishedHeadingLabel.Caption    := 'Installation complete!';
-  WizardForm.FinishedHeadingLabel.Font.Color := ACCENT_CYAN;
   WizardForm.FinishedHeadingLabel.Font.Size  := 16;
   WizardForm.FinishedHeadingLabel.Font.Style := [fsBold];
   WizardForm.FinishedLabel.Caption :=
-    '{#AppName} {#AppVersion} was installed successfully.' + #13#10 +
-    'Click Finish to close the installer.';
-  WizardForm.FinishedLabel.Font.Color := FG_SECONDARY;
+    '{#AppName} {#AppVersion} was installed and runs as a Windows service.' + #13#10 +
+    'Open it with the Trion icon (Start Menu, desktop or tray).';
   WizardForm.FinishedLabel.Font.Size  := 9;
 
   // Support / donate section below the RunList
@@ -424,7 +515,6 @@ begin
   SepPanel.Width      := PageWidth;
   SepPanel.Height     := 1;
   SepPanel.BevelOuter := bvNone;
-  SepPanel.Color      := BG_BORDER;
 
   BaseTop := BaseTop + 14;
 
@@ -434,7 +524,6 @@ begin
   HeartLbl.Font.Name  := 'Segoe UI';
   HeartLbl.Font.Size  := 10;
   HeartLbl.Font.Style := [fsBold];
-  HeartLbl.Font.Color := ACCENT_CYAN;
   HeartLbl.AutoSize   := True;
   HeartLbl.Left       := BaseLeft;
   HeartLbl.Top        := BaseTop;
@@ -448,7 +537,6 @@ begin
   SubLbl.Caption    := 'Enjoying Trion? Support continued development:';
   SubLbl.Font.Name  := 'Segoe UI';
   SubLbl.Font.Size  := 9;
-  SubLbl.Font.Color := FG_SECONDARY;
   SubLbl.AutoSize   := True;
   SubLbl.Left       := BaseLeft;
   SubLbl.Top        := BaseTop;
@@ -457,11 +545,10 @@ begin
 
   LinkLbl            := TLabel.Create(WizardForm);
   LinkLbl.Parent     := WizardForm.FinishedPage;
-  LinkLbl.Caption    := 'flying-phoenix.dev/support';
+  LinkLbl.Caption    := 'github.com/Trion-Control-Panel/TrionControlPanel';
   LinkLbl.Font.Name  := 'Segoe UI';
   LinkLbl.Font.Size  := 9;
   LinkLbl.Font.Style := [fsUnderline];
-  LinkLbl.Font.Color := ACCENT_CYAN;
   LinkLbl.AutoSize   := True;
   LinkLbl.Cursor     := crHand;
   LinkLbl.Left       := BaseLeft;
@@ -469,20 +556,8 @@ begin
   LinkLbl.OnClick    := @SupportLinkClick;
 end;
 
-// ── Installing page — called on first page-change to wpInstalling ─────────────
-// Progress gauge handle is only valid once the page is shown for the first time.
-procedure StyleInstallingPage();
-begin
-  SetWindowTheme(WizardForm.ProgressGauge.Handle, '', '');
-  SendMessage(WizardForm.ProgressGauge.Handle, PBM_SETBKCOLOR,  0, BG_BORDER);
-  SendMessage(WizardForm.ProgressGauge.Handle, PBM_SETBARCOLOR, 0, ACCENT_CYAN);
-  WizardForm.StatusLabel.Font.Color   := FG_PRIMARY;
-  WizardForm.StatusLabel.Font.Size    := 10;
-  WizardForm.FilenameLabel.Font.Color := FG_MUTED;
-end;
-
 // ── Update-mode: slim 460×80 progress-only window ────────────────────────────
-// Launched with /update=1 by Trion.Updater.exe — skips all wizard pages.
+// /update=1 (the old Trion Desktop's updater moving to this app) or an in-place upgrade
 procedure SetupUpdateModeUI();
 var W, H: Integer;
 begin
@@ -492,7 +567,6 @@ begin
   WizardForm.ClientWidth  := W;
   WizardForm.ClientHeight := H;
   WizardForm.Position     := poScreenCenter;
-  WizardForm.Color        := BG_PRIMARY;
   WizardForm.MainPanel.Visible    := False;
   WizardForm.Bevel.Visible        := False;
   WizardForm.Bevel1.Visible       := False;
@@ -506,7 +580,6 @@ begin
   WizardForm.StatusLabel.Left       := ScaleX(16);
   WizardForm.StatusLabel.Top        := ScaleY(10);
   WizardForm.StatusLabel.Width      := W - ScaleX(32);
-  WizardForm.StatusLabel.Font.Color := FG_PRIMARY;
   WizardForm.StatusLabel.Font.Size  := 9;
   WizardForm.StatusLabel.Caption    := 'Updating Trion Control Panel...';
   WizardForm.ProgressGauge.Left     := ScaleX(16);
@@ -514,16 +587,19 @@ begin
   WizardForm.ProgressGauge.Width    := W - ScaleX(32);
   WizardForm.ProgressGauge.Height   := ScaleY(20);
   WizardForm.FilenameLabel.Visible  := False;
-  SetWindowTheme(WizardForm.ProgressGauge.Handle, '', '');
-  SendMessage(WizardForm.ProgressGauge.Handle, PBM_SETBKCOLOR,  0, BG_BORDER);
-  SendMessage(WizardForm.ProgressGauge.Handle, PBM_SETBARCOLOR, 0, ACCENT_CYAN);
 end;
 
 // ── Wizard event hooks ────────────────────────────────────────────────────────
 
 procedure InitializeWizard();
 begin
-  UpdateMode := ExpandConstant('{param:update|0}') = '1';
+  // Created unconditionally: PrepareToInstall fetches the WebView2 runtime in update mode too
+  DownloadPage := CreateDownloadPage(
+    'Downloading Prerequisites',
+    'Please wait while Setup downloads and installs the Microsoft Edge WebView2 Runtime.',
+    nil);
+
+  UpdateMode := (ExpandConstant('{param:update|0}') = '1') or AutoUpdate;
 
   if UpdateMode then
   begin
@@ -560,10 +636,6 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  // Style the progress bar whenever the installing page is entered — do this
-  // before the update-mode guard so it also applies to silent update installs.
-  if CurPageID = wpInstalling then StyleInstallingPage();
-
   if UpdateMode then Exit;
 
   if CurPageID = OptionsPage.ID then
@@ -605,26 +677,43 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if UpdateMode then
+  if CurStep = ssPostInstall then
   begin
-    // Update mode: no UI interaction — auto-close once everything is done.
-    // ShouldSkipPage already skips wpFinished, but Close() is a safety net
-    // in case IS6 tries to show it anyway before exiting.
-    if CurStep = ssDone then WizardForm.Close();
-    Exit;
+    // Before the service starts, so its setup wizard finds the note (a silent update from Trion Desktop: always)
+    // (nested: TakeoverChk does not exist in update mode, and Pascal Script may evaluate both sides of an and)
+    if OldDesktop then
+    begin
+      if UpdateMode then
+      begin
+        if not AutoUpdate then WriteTakeoverNote();
+      end
+      else if TakeoverChk.Checked then
+        WriteTakeoverNote();
+    end;
+    InstallAndStartService();
+    if OldDesktop then PointOldDesktopHere();
+
+    // Start with Windows: the same Run value Trion.exe's own tray menu switches (a silent update sets it only
+    // for someone coming from Trion Desktop, else it keeps what the user chose in the tray menu)
+    if (UpdateMode and OldDesktop) or ((not UpdateMode) and AutoStartChk.Checked) then
+      RegWriteStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Trion',
+                          '"' + ExpandConstant('{app}\{#AppExeName}') + '" --tray');
+
+    if not UpdateMode then
+    begin
+      // [Icons] always creates all three; the unwanted ones go here (CheckItem is not callable from Pascal Script)
+      if not DeskIconChk.Checked then
+        DeleteFile(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
+      if not StartMenuChk.Checked then
+      begin
+        DeleteFile(ExpandConstant('{group}\{#AppName}.lnk'));
+        DeleteFile(ExpandConstant('{group}\Uninstall {#AppName}.lnk'));
+      end;
+    end;
   end;
 
-  // Normal install: remove shortcuts the user opted out of.
-  // [Icons] always creates all three; we delete the unwanted ones here because
-  // TCheckItemState / CheckItem are not callable from IS6 Pascal Script.
-  if CurStep <> ssPostInstall then Exit;
-  if not DeskIconChk.Checked then
-    DeleteFile(ExpandConstant('{autodesktop}\{#AppName}.lnk'));
-  if not StartMenuChk.Checked then
-  begin
-    DeleteFile(ExpandConstant('{group}\{#AppName}.lnk'));
-    DeleteFile(ExpandConstant('{group}\Uninstall {#AppName}.lnk'));
-  end;
+  // Update mode: no UI interaction — close once everything is done
+  if UpdateMode and (CurStep = ssDone) then WizardForm.Close();
 end;
 
 // ── Detect existing install: upgrade / repair / downgrade guard ───────────────
@@ -633,13 +722,14 @@ var
   InstalledVersion: String;
   Cmp:             Integer;
 begin
-  Result := True;
+  Result     := True;
+  OldDesktop := OldDesktopDir() <> '';
+
   // UpdateMode global is set in InitializeWizard which runs later; check param directly.
   if ExpandConstant('{param:update|0}') = '1' then Exit;
 
-  if not RegQueryStringValue(HKCU,
-        'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
-        '{F3A2D1B0-7C4E-4F8A-9B5C-2E6D3A1F8E7D}_is1',
+  if not RegQueryStringValue(HKLM,
+        'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E1C4B2A-5D93-4F6E-A8B0-3C2D9E4F1A6B}_is1',
         'DisplayVersion', InstalledVersion) then Exit;
 
   Cmp := CompareVersionStr(InstalledVersion, '{#AppVersion}');
@@ -650,11 +740,8 @@ begin
       'Do you want to repair or reinstall it?',
       mbConfirmation, MB_YESNO) = IDYES
   else if Cmp < 0 then
-    MsgBox(
-      'Upgrading {#AppName} from ' + InstalledVersion + ' to {#AppVersion}.' + #13#10 + #13#10 +
-      'Your servers, database, and settings will not be touched.' + #13#10 +
-      'Click OK to continue.',
-      mbInformation, MB_OK)
+    // Older version installed (Trion updates itself, so rare) - update in place with the slim progress UI
+    AutoUpdate := True
   else
   begin
     MsgBox(
@@ -665,45 +752,62 @@ begin
   end;
 end;
 
-// ── Uninstall: optionally wipe all user data from {app} ──────────────────────
+// ── Uninstall: optionally wipe all of Trion's data from {app} ─────────────────
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDir:   String;
-  DataDirs: array[0..4] of String;
+  DataDirs: array[0..9] of String;
   I:        Integer;
 begin
   if CurUninstallStep = usAppMutexCheck then
-    DeleteAllData := MsgBox(
+    // Suppressible, default No: a silent uninstall never deletes data
+    DeleteAllData := SuppressibleMsgBox(
       'Do you want to delete all Trion data from the installation folder?' + #13#10 + #13#10 +
       'This includes:' + #13#10 +
-      '  •  Installed repack servers  (servers\)' + #13#10 +
-      '  •  Portable MySQL database   (database\)' + #13#10 +
-      '  •  nginx / PHP web server    (webserver\)' + #13#10 +
-      '  •  Extracted WoW game maps   (Data\)' + #13#10 + #13#10 +
-      'Choose No to keep your servers and maps.',
-      mbConfirmation, MB_YESNO) = IDYES;
+      '  •  Settings, sign-in keys and modules' + #13#10 +
+      '  •  Installed repacks and their game data' + #13#10 +
+      '  •  The portable MySQL database (accounts, characters)' + #13#10 +
+      '  •  The nginx / PHP web server' + #13#10 + #13#10 +
+      'Choose No to keep them for a later install.',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
 
-  if (CurUninstallStep = usPostUninstall) and DeleteAllData then
+  if CurUninstallStep = usPostUninstall then
   begin
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Trion');
+    if not DeleteAllData then Exit;
+
     AppDir      := ExpandConstant('{app}');
-    DataDirs[0] := AppDir + '\servers';
+    DataDirs[0] := AppDir + '\repacks';
     DataDirs[1] := AppDir + '\database';
     DataDirs[2] := AppDir + '\webserver';
-    DataDirs[3] := AppDir + '\Data';
-    DataDirs[4] := AppDir + '\cache';
-    for I := 0 to 4 do
+    DataDirs[3] := AppDir + '\GameData';
+    DataDirs[4] := AppDir + '\plugins';
+    DataDirs[5] := AppDir + '\keys';
+    DataDirs[6] := AppDir + '\uploads';
+    DataDirs[7] := AppDir + '\servers';
+    DataDirs[8] := AppDir + '\Data';
+    DataDirs[9] := AppDir + '\cache';
+    for I := 0 to 9 do
       if DirExists(DataDirs[I]) then DelTree(DataDirs[I], True, True, True);
+    DeleteFile(AppDir + '\settings.db');
+    DeleteFile(AppDir + '\trion-db.json');
+    DeleteFile(AppDir + '\appsettings.json');
     RemoveDir(AppDir);
   end;
 end;
 
-// ── Kill running app before overwriting files ─────────────────────────────────
+// ── Stop what runs from {app} before overwriting files ───────────────────────
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var ResultCode: Integer;
 begin
   Result := '';
-  Exec('taskkill.exe', '/IM "{#AppExeName}" /F',             '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/IM "TrionControlPanel.WPF.exe" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/IM "Trion.Updater.exe" /F',         '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // The window runs from a copy in %LOCALAPPDATA%, so its file here is free: an update (/update=1, also run by
+  // Trion itself as LocalSystem) leaves it open and it reconnects; an install from the wizard closes it
+  if ExpandConstant('{param:update|0}') <> '1' then
+    Exec('taskkill.exe', '/IM "{#AppExeName}" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  StopService();
+  Exec('taskkill.exe', '/IM "Trion.Web.exe" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(800);
+
+  Result := EnsureWebView2();
 end;

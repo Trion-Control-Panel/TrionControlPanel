@@ -13,7 +13,7 @@
       O  = FlyingPhoenix
       OU = Software Development
       C  = US
-      Subject Alt Names: email + URI (flying-phoenix.dev)
+      Subject Alt Names: email + URI (set $AppUrl and $AuthorEmail below)
 
     The .cer is bundled inside TrionSetup.iss and installed to
     CurrentUser\TrustedPublisher via certutil during setup.
@@ -49,9 +49,9 @@ Set-StrictMode -Version Latest
 
 # ── Identity constants ────────────────────────────────────────────────────────
 $AppPublisher  = 'FlyingPhoenix'
-$AppUrl        = 'https://flying-phoenix.dev/'
-$AppSupportUrl = 'https://flying-phoenix.dev/support'
-$AuthorEmail   = 'info@flying-phoenix.dev'
+$AppUrl        = 'https://example.org/'          # your project's address
+$AppSupportUrl = 'https://example.org/support'
+$AuthorEmail   = 'you@example.org'                # your contact address
 
 # Distinguished Name — visible in Windows "Issued to / Issued by" dialogs
 $CertSubject = "CN=FlyingPhoenix Code Signing, O=FlyingPhoenix, OU=Software Development, C=US"

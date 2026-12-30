@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Release-machine-only tool: creates the release signing key and signs
+       Trion Web archives. Not part of Trion.sln and never shipped. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\Trion.Core\Services\Update\ReleaseSignature.cs" Link="ReleaseSignature.cs" />
+  </ItemGroup>
+
+</Project>

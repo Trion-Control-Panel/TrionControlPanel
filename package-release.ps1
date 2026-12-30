@@ -1,18 +1,24 @@
 <#
 .SYNOPSIS
-    Build Trion Control Panel and produce distributable archives.
+    Build a Trion Control Panel release: the Windows installer, the signed self-update
+    archives, and the retired Trion Desktop's last update.
 
 .DESCRIPTION
     Produces in dist\:
-      TrionControlPanel-X.X.X.X.zip          <- full install zip (all files)
-      TrionControlPanel-X.X.X.X-update.zip   <- update zip (exe + updater, for auto-update)
-      TrionSetup-X.X.X.X.exe                 <- Inno Setup installer (if ISCC found)
-      update.json                             <- upload to Phoenix storage
-      version.txt                             <- current version string
+      TrionSetup-X.X.X.X.exe                <- Windows installer: the TrionWeb service + Trion.exe (the window)
+      TrionWeb-X.X.X.X-windows.zip (+ .sig) <- self-update archive, upload at /admin/trion-web-releases
+      TrionWeb-X.X.X.X-linux.tar.gz (+ .sig)<- the same for Linux
+      TrionSetup-X.X.X.X-linux.tar.gz (+ .sig) <- the Linux install package (Trion, Trion Agent, install.sh)
+      TrionSetup-X.X.X.X.zip                <- the installer in a zip: the old Trion Desktop's last update
+      version.txt                           <- current version string
 
-    The self-update flow (DesktopAutoUpdater) downloads TrionControlPanel.exe directly.
-    update.json is uploaded to Phoenix storage at  packages/trion/default/update.json.
-    Set the downloadUrl in that file to point to where you host the raw exe.
+    Trion Desktop (the WPF app) is retired; Trion.exe, the window of Trion Control Panel,
+    replaces it on Windows. Desktop installs still ask Phoenix GET /Trion/desktop/update for
+    the active release of Admin -> Trion Desktop (/admin/trion-desktop): their updater
+    downloads that zip, runs the installer inside with /update=1 and starts Trion.Desktop.exe
+    again, which the installer has made a copy of Trion.exe. So uploading TrionSetup-X.zip
+    there (active, stable) moves every old install to Trion Control Panel. Installed copies of
+    Trion Control Panel update themselves from the signed TrionWeb archives instead.
 
     Version format: RELEASE.FEATURES.BUGFIXES.BUILD
       RELEASE   0 = alpha/beta  |  1+ = stable
@@ -31,10 +37,10 @@
     Do NOT increment any version digits (dry run).
 
 .PARAMETER SkipBuild
-    Skip dotnet publish and reuse the existing bin\Release output.
+    Reuse dist\TrionWeb-<version>-windows\ instead of publishing again.
 
 .PARAMETER SkipInstaller
-    Skip Inno Setup even if ISCC is found.
+    Skip the Inno Setup installer (and so the old Desktop's update); archives only.
 
 .PARAMETER Help
     Show this help and exit.
@@ -42,10 +48,7 @@
 .EXAMPLE
     .\package-release.ps1
     .\package-release.ps1 -Bump features
-    .\package-release.ps1 -Bump bugfixes
-    .\package-release.ps1 -Bump release
     .\package-release.ps1 -NoBump
-    .\package-release.ps1 -SkipBuild
     .\package-release.ps1 -SkipInstaller
 #>
 
@@ -69,11 +72,10 @@ if ($Help) {
 }
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
-$RepoRoot      = Split-Path -Parent $MyInvocation.MyCommand.Path
-$DesktopProj   = Join-Path $RepoRoot 'src\Trion.Desktop\Trion.Desktop.csproj'
-$UpdaterProj   = Join-Path $RepoRoot 'src\Trion.Updater\Trion.Updater.csproj'
-$InstallerIss  = Join-Path $RepoRoot 'installer\TrionSetup.iss'
-$VersionFile   = Join-Path $RepoRoot 'VERSION'
+$RepoRoot       = Split-Path -Parent $MyInvocation.MyCommand.Path
+$VersionFile    = Join-Path $RepoRoot 'VERSION'
+$BuildInstaller = Join-Path $RepoRoot 'scripts\build-installer.ps1'
+$PackageWeb     = Join-Path $RepoRoot 'scripts\package-trion-web.ps1'
 
 if (-not $Output) { $Output = Join-Path $RepoRoot 'dist' }
 
@@ -90,15 +92,13 @@ function Warn([string]$msg) { Write-Host "  [!]  $msg" -ForegroundColor Yellow }
 function Die([string]$msg)  { Write-Host "`n  [x]  ERROR: $msg`n" -ForegroundColor Red; exit 1 }
 
 # ── Pre-flight ────────────────────────────────────────────────────────────────
-if (-not $SkipBuild) {
-    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-        Die ".NET SDK not found. Install from https://dotnet.microsoft.com/download"
-    }
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    Die ".NET SDK not found. Install from https://dotnet.microsoft.com/download"
 }
 if (-not (Test-Path $VersionFile)) { Die "VERSION file not found at $VersionFile" }
 
 # ── 1. Version management ─────────────────────────────────────────────────────
-Section '1/5  Version management'
+Section '1/4  Version management'
 
 $current = (Get-Content $VersionFile -Raw).Trim()
 $parts   = $current -split '\.'
@@ -122,30 +122,7 @@ if (-not $NoBump) {
     }
     $version = "$r.$f.$b.$n"
     Set-Content -Path $VersionFile -Value $version -NoNewline
-    Ok "Version bumped: $current -> $version"
-
-    # Sync version into Trion.Desktop.csproj
-    $xml = Get-Content $DesktopProj -Raw
-    $xml = $xml -replace '<Version>[^<]*</Version>',                 "<Version>$version</Version>"
-    $xml = $xml -replace '<AssemblyVersion>[^<]*</AssemblyVersion>', "<AssemblyVersion>$version</AssemblyVersion>"
-    $xml = $xml -replace '<FileVersion>[^<]*</FileVersion>',         "<FileVersion>$version</FileVersion>"
-    Set-Content -Path $DesktopProj -Value $xml -NoNewline
-    Ok "Synced into Trion.Desktop.csproj"
-
-    # Sync version into Trion.Updater.csproj
-    $xmlU = Get-Content $UpdaterProj -Raw
-    $xmlU = $xmlU -replace '<AssemblyVersion>[^<]*</AssemblyVersion>', "<AssemblyVersion>$version</AssemblyVersion>"
-    $xmlU = $xmlU -replace '<FileVersion>[^<]*</FileVersion>',         "<FileVersion>$version</FileVersion>"
-    Set-Content -Path $UpdaterProj -Value $xmlU -NoNewline
-    Ok "Synced into Trion.Updater.csproj"
-
-    # Sync version into Inno Setup (full 4-part: RELEASE.FEATURES.BUGFIXES.BUILD,
-    # matching Trion.Desktop.exe's own FileVersion/AssemblyVersion)
-    $issVersion = $version
-    $iss = Get-Content $InstallerIss -Raw
-    $iss = $iss -replace '#define AppVersion\s+"[^"]*"', "#define AppVersion   `"$issVersion`""
-    Set-Content -Path $InstallerIss -Value $iss -NoNewline
-    Ok "Synced $issVersion into TrionSetup.iss"
+    Ok "Version bumped: $current -> $version  (every Trion project reads VERSION)"
 } else {
     $version = $current
     Warn "Version NOT bumped (-NoBump): $version"
@@ -153,180 +130,69 @@ if (-not $NoBump) {
 
 Write-Host ''
 Write-Host "Version: $version" -ForegroundColor White
-Info "$r  release status  (0 = alpha/beta)"
-Info "$f  features"
-Info "$b  bugfixes"
-Info "$n  build number"
-
-# ── 2. dotnet publish ─────────────────────────────────────────────────────────
-Section '2/5  dotnet publish (win-x64, self-contained)'
-
-$TfmDir    = 'net10.0-windows10.0.17763.0'
-$BinRelDir = Join-Path $RepoRoot "src\Trion.Desktop\bin\Release\$TfmDir"
-
-if ($SkipBuild) {
-    if (-not (Test-Path "$BinRelDir\Trion.Desktop.exe")) {
-        Die "No binary at $BinRelDir\Trion.Desktop.exe  -  remove -SkipBuild to rebuild."
-    }
-    Info "Using existing build at $BinRelDir"
-} else {
-    # Build + copy Trion.Desktop (AfterTargets="Build" automatically builds Trion.Updater)
-    $buildArgs = @(
-        'build', $DesktopProj,
-        '--configuration', 'Release',
-        '-p:Platform=x64',
-        "--p:Version=$version",
-        '--nologo'
-    )
-    & dotnet @buildArgs
-    if ($LASTEXITCODE -ne 0) { Die "dotnet build failed (exit $LASTEXITCODE)." }
-    Ok "Built Trion.Desktop $version + Trion.Updater"
-}
-
-# Confirm both exes are present
-if (-not (Test-Path "$BinRelDir\Trion.Desktop.exe"))  { Die "Trion.Desktop.exe not found in $BinRelDir" }
-if (-not (Test-Path "$BinRelDir\Trion.Updater.exe"))  { Die "Trion.Updater.exe not found in $BinRelDir" }
-
-# ── 3. Collect output files ───────────────────────────────────────────────────
-Section '3/5  Assembling archives'
-
 New-Item -ItemType Directory -Path $Output -Force | Out-Null
 
-$FullZipName   = "TrionControlPanel-$version"
-$UpdateZipName = "TrionControlPanel-$version-update"
-$FullZipPath   = Join-Path $Output "$FullZipName.zip"
-$UpdateZipPath = Join-Path $Output "$UpdateZipName.zip"
+# ── 2. Windows: installer + signed self-update zip ────────────────────────────
+Section '2/4  Windows  (installer + self-update zip)'
 
-# Files included in both archives
-$exeFiles = @(
-    "$BinRelDir\Trion.Desktop.exe",
-    "$BinRelDir\Trion.Updater.exe"
-)
-
-# Localisation files
-$locFiles = Get-ChildItem "$BinRelDir\Resources\Localization" -Filter '*.json' `
-            -ErrorAction SilentlyContinue
-
-# ── Full install zip ──────────────────────────────────────────────────────────
-$stageDir = Join-Path $Output "stage\$FullZipName"
-if (Test-Path (Split-Path $stageDir -Parent)) { Remove-Item (Split-Path $stageDir -Parent) -Recurse -Force }
-New-Item -ItemType Directory -Path "$stageDir\Resources\Localization" -Force | Out-Null
-
-foreach ($exe in $exeFiles) {
-    Copy-Item $exe $stageDir
-    Ok "$FullZipName\$(Split-Path $exe -Leaf)"
+$setupExe = Join-Path $Output "TrionSetup-$version.exe"
+if ($SkipInstaller) {
+    if (-not $SkipBuild) { & $PackageWeb -Os windows -Output $Output }
+    Warn 'Installer skipped (-SkipInstaller): no TrionSetup and no update for old Trion Desktop installs.'
+} else {
+    $biArgs = @{ NoBump = $true; Output = $Output }
+    if ($SkipBuild) { $biArgs.SkipPublish = $true }
+    & $BuildInstaller @biArgs
+    if (-not (Test-Path $setupExe)) { Die "build-installer.ps1 did not produce $setupExe" }
+    Ok "TrionSetup-$version.exe"
 }
 
-# appsettings.json (only if not already installed — Inno Setup handles this via onlyifdoesntexist)
-$appSettings = "$BinRelDir\appsettings.json"
-if (Test-Path $appSettings) {
-    Copy-Item $appSettings $stageDir
-    Ok "$FullZipName\appsettings.json"
+# ── 3. Linux: signed self-update archive ──────────────────────────────────────
+Section '3/4  Linux  (self-update archive + install package)'
+
+if ($SkipBuild) {
+    Warn 'Skipped (-SkipBuild)'
+} else {
+    & $PackageWeb -Os linux -Output $Output
+    Ok "TrionWeb-$version-linux.tar.gz"
+    Ok "TrionSetup-$version-linux.tar.gz  (install package: Trion, Trion Agent, install.sh)"
 }
 
-foreach ($loc in $locFiles) {
-    Copy-Item $loc.FullName "$stageDir\Resources\Localization\"
-    Ok "$FullZipName\Resources\Localization\$($loc.Name)"
-}
+# ── 4. The old Trion Desktop's last update ────────────────────────────────────
+Section '4/4  The old Trion Desktop  (its last update)'
 
-Set-Content "$stageDir\version.txt" $version -NoNewline
-Ok "$FullZipName\version.txt  ($version)"
-
-if (Test-Path $FullZipPath) { Remove-Item $FullZipPath -Force }
-Compress-Archive -Path $stageDir -DestinationPath $FullZipPath -CompressionLevel Optimal
-$fullSize = [math]::Round((Get-Item $FullZipPath).Length / 1MB, 2)
-Ok "Full archive:    $FullZipName.zip  (${fullSize} MB)"
-
-# ── Update zip (exe + updater only) ──────────────────────────────────────────
-# DesktopAutoUpdater downloads only TrionControlPanel.exe for hot-swap.
-# This zip lets users manually extract and replace both exes when needed.
-$updateStageDir = Join-Path $Output "stage\$UpdateZipName"
-New-Item -ItemType Directory -Path $updateStageDir -Force | Out-Null
-
-foreach ($exe in $exeFiles) {
-    Copy-Item $exe $updateStageDir
-}
-Set-Content "$updateStageDir\version.txt" $version -NoNewline
-
-if (Test-Path $UpdateZipPath) { Remove-Item $UpdateZipPath -Force }
-Compress-Archive -Path $updateStageDir -DestinationPath $UpdateZipPath -CompressionLevel Optimal
-$updateSize = [math]::Round((Get-Item $UpdateZipPath).Length / 1MB, 2)
-Ok "Update archive:  $UpdateZipName.zip  (${updateSize} MB)"
-
-# Cleanup staging
-Remove-Item (Join-Path $Output 'stage') -Recurse -Force -ErrorAction SilentlyContinue
-
-# ── version.txt + update.json ─────────────────────────────────────────────────
-$versionTxt = Join-Path $Output 'version.txt'
-Set-Content -Path $versionTxt -Value $version -NoNewline
+Set-Content -Path (Join-Path $Output 'version.txt') -Value $version -NoNewline
 Ok "version.txt  ($version)"
 
-# update.json is uploaded to Phoenix storage: packages/trion/default/update.json
-# DesktopAutoUpdater reads downloadUrl and saves the file as TrionControlPanel.exe.
-# Set downloadUrl to wherever you host the raw Trion.Desktop.exe for direct download.
-$today = Get-Date -Format 'yyyy-MM-dd'
-$updateJson = [ordered]@{
-    version     = $version
-    releaseDate = $today
-    downloadUrl = ""   # <- set to direct URL for Trion.Desktop.exe
-    changelog   = @()
-    mandatory   = $false
-} | ConvertTo-Json -Depth 3
-Set-Content -Path (Join-Path $Output 'update.json') -Value $updateJson -Encoding UTF8
-Warn "update.json written  -  fill in downloadUrl before uploading to Phoenix storage"
+if (Test-Path $setupExe) {
+    # The Desktop updater extracts the zip it downloads and runs the .exe inside; Phoenix accepts only .zip there
+    $legacyZip = Join-Path $Output "TrionSetup-$version.zip"
+    if (Test-Path $legacyZip) { Remove-Item $legacyZip -Force }
+    # The installer is LZMA-compressed already: zipping it again only costs time
+    Compress-Archive -Path $setupExe -DestinationPath $legacyZip -CompressionLevel NoCompression
+    Ok "TrionSetup-$version.zip  (upload at Admin -> Trion Desktop, active)"
 
-# ── 4. Inno Setup installer ───────────────────────────────────────────────────
-Section '4/5  Inno Setup installer'
-
-$isccPaths = @(
-    'ISCC.exe',
-    'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
-    'C:\Program Files\Inno Setup 6\ISCC.exe'
-)
-$iscc = $isccPaths | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
-
-if ($SkipInstaller) {
-    Warn "Skipped (-SkipInstaller)"
-} elseif (-not $iscc) {
-    Warn "ISCC not found  -  skipping installer. Install Inno Setup 6 or add ISCC to PATH."
+    # The same zip is how installed Windows copies update: signed as the "windows-setup" release
+    $signerProj = Join-Path $RepoRoot 'tools\Trion.ReleaseSigner\Trion.ReleaseSigner.csproj'
+    dotnet run --project $signerProj -c Release -- sign --archive $legacyZip --version $version --os windows-setup
+    if ($LASTEXITCODE -ne 0) { Die "Signing $legacyZip failed: do not upload it." }
+    Ok "TrionSetup-$version.zip.sig  (upload both at /admin/trion-web-releases as Windows installer)"
 } else {
-    $issVersion = $version
-    Info "Building TrionSetup-$issVersion.exe with $iscc"
-    & $iscc $InstallerIss
-    if ($LASTEXITCODE -ne 0) { Die "ISCC failed (exit $LASTEXITCODE)." }
-
-    $setupExe = Join-Path $RepoRoot "Build\TrionSetup-$issVersion.exe"
-    if (Test-Path $setupExe) {
-        $destExe = Join-Path $Output "TrionSetup-$issVersion.exe"
-        Copy-Item $setupExe $destExe -Force
-        $setupSize = [math]::Round((Get-Item $destExe).Length / 1MB, 2)
-        Ok "TrionSetup-$issVersion.exe  (${setupSize} MB)"
-    } else {
-        Warn "Installer not found at $setupExe after ISCC run"
-    }
+    Warn 'No installer, so no update for old Trion Desktop installs.'
 }
 
-# ── 5. Summary ────────────────────────────────────────────────────────────────
-Section '5/5  Done'
-
+# ── Summary ───────────────────────────────────────────────────────────────────
 Write-Host ''
-Write-Host "Packages ready!  Version $version" -ForegroundColor Green
+Write-Host "Release ready!  Version $version" -ForegroundColor Green
 Write-Host ''
-Write-Host "  Full archive     $FullZipPath" -ForegroundColor White
-Write-Host "                   ${fullSize} MB  -  all files, for first-time install"
-Write-Host ''
-Write-Host "  Update archive   $UpdateZipPath" -ForegroundColor White
-Write-Host "                   ${updateSize} MB  -  exe + updater, for manual upgrade"
-Write-Host ''
-Write-Host "  version.txt      $versionTxt" -ForegroundColor White
-Write-Host ''
-Write-Host "  update.json      $(Join-Path $Output 'update.json')" -ForegroundColor White
+Get-ChildItem $Output -File | Where-Object { $_.Name -like "*$version*" -or $_.Name -eq 'version.txt' } |
+    ForEach-Object { Write-Host ("  {0,-44} {1,8:N1} MB" -f $_.Name, ($_.Length / 1MB)) }
 Write-Host ''
 Write-Host 'Next steps:' -ForegroundColor Cyan
-Write-Host '  1. Host Trion.Desktop.exe at a stable URL (e.g. your CDN or storage server)'
-Write-Host '  2. Edit dist\update.json  and set  "downloadUrl"  to that URL'
-Write-Host '  3. Upload update.json to Phoenix storage:  packages/trion/default/update.json'
-Write-Host '  4. Upload version.txt to the same directory (used by the update check endpoint)'
-Write-Host ''
-Write-Host 'To produce an Inno Setup installer, install Inno Setup 6 and re-run without -SkipInstaller.' -ForegroundColor Cyan
+Write-Host "  1. Publish the setup packages: TrionSetup-$version.zip"
+Write-Host "     and TrionSetup-$version-linux.tar.gz, each with its .sig. They are the downloads and the updates;"
+Write-Host '     the TrionWeb-* archives are only their parts and are never uploaded (no portable copies)'
+Write-Host "  2. TrionSetup-$version.exe is the same installer, for a download outside Phoenix"
+Write-Host "  3. Upload TrionSetup-$version.zip at Phoenix Admin -> Trion Desktop (/admin/trion-desktop), stable, and make it"
+Write-Host '     active: old Trion Desktop installs update to Trion Control Panel from it'
 Write-Host ''

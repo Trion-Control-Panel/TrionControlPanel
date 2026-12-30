@@ -1,0 +1,18 @@
+// polkit: lets Trion Control Panel (trion-web.service, user "trion") start its self-updater,
+// and nothing else. Install: /etc/polkit-1/rules.d/50-trion-web-updater.rules (root, 0644).
+//
+// Only "start", only trion-web-updater@ instances, and only for archives staged in
+// /var/lib/trion/update-staging (systemd-escape --path turns that into the prefix below; its
+// "-" in update-staging becomes a literal \x2d, which a JavaScript string writes as \\x2d:
+// a single backslash would be the hex escape for a plain hyphen and never match).
+// Replaces the old sudoers grant: trion-web.service runs with NoNewPrivileges=yes, so sudo
+// could never work from it.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "trion")
+        return polkit.Result.NOT_HANDLED;
+    var unit = action.lookup("unit") || "";
+    var verb = action.lookup("verb") || "";
+    if (verb === "start" && unit.indexOf("trion-web-updater@var-lib-trion-update\\x2dstaging-") === 0)
+        return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

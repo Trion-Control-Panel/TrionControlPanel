@@ -1,0 +1,27 @@
+[Unit]
+Description=Trion Control Panel self-update helper (instance: %i)
+Documentation=https://github.com/fIyingPhoenix/TrionControlPanel
+
+# %f is the unescaped instance parameter as an absolute path -- the staged install package,
+# e.g. /var/lib/trion/update-staging/0.5.0.53/TrionSetup-0.5.0.53-linux.tar.gz, whose install.sh the updater runs.
+# Triggered by trion-web.service (unprivileged user "trion") via:
+#   systemctl start --no-block "trion-web-updater@$(systemd-escape --path <archive>).service"
+# No sudo (trion-web.service has NoNewPrivileges=yes, which blocks it): the polkit rule
+# deploy/linux/trion-web-updater.rules lets user trion start exactly this unit, and only for
+# archives in /var/lib/trion/update-staging. The updater checks the archive's signature and
+# refuses downgrades. Caller: Trion.Core/Services/Update/TrionWebUpdateService.cs.
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/opt/trion/web
+
+# Deliberately NOT sandboxed like trion-web.service -- this unit's entire job
+# is to stop the (sandboxed, read-only) service, replace its install
+# directory, and start it again, so it needs full filesystem + service-control
+# access. Runs once per invocation and exits; there is no long-lived attack
+# surface the way there would be for a persistent privileged daemon.
+ExecStart=/opt/trion/web/updater/Trion.Web.Updater --apply %f --install-dir /opt/trion/web --service trion-web.service --owner root:root
+
+TimeoutStartSec=900

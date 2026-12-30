@@ -1,16 +1,18 @@
 [Unit]
 Description=Trion Control Panel Web Server
 Documentation=https://github.com/fIyingPhoenix/TrionControlPanel
-After=network.target trion-agent.service
+# MySQL (Trion's settings live there by default): whichever unit the distribution uses
+After=network.target trion-agent.service mysql.service mysqld.service
 Wants=trion-agent.service
 
 [Service]
 Type=simple
 User=trion
 Group=trion
-WorkingDirectory=/opt/trion
+# The program folder is root-owned and read-only here; Trion's data is in /var/lib/trion
+WorkingDirectory=/opt/trion/web
 
-ExecStart=/opt/trion/Trion.Web
+ExecStart=/opt/trion/web/Trion.Web
 # Read ASPNETCORE_ENVIRONMENT, connection strings, etc.
 EnvironmentFile=-/etc/trion/environment
 
@@ -24,6 +26,12 @@ PrivateTmp=yes
 NoNewPrivileges=yes
 # Allow access to /run/trion/agent.sock
 ReadWritePaths=/run/trion
+# /var/lib/trion ($STATE_DIRECTORY): settings.db / trion-db.json, keys/, plugins/, the agent key,
+# staged updates, the Let's Encrypt account key and challenge files (TrionPaths)
+StateDirectory=trion
+StateDirectoryMode=0755
+# Logs and the audit log: /var/log/trion/web ($LOGS_DIRECTORY), as /opt is read-only
+LogsDirectory=trion/web
 
 [Install]
 WantedBy=multi-user.target

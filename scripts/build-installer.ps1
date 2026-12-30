@@ -5,10 +5,14 @@
 .DESCRIPTION
     Full pipeline in one command:
 
-      1. Version management  -  bump VERSION, sync into .csproj files + TrionSetup.iss
-      2. dotnet publish      -  self-contained win-x64 single-file for Desktop + Updater
-      3. Inno Setup (ISCC)   -  compile TrionSetup.iss into TrionSetup-X.X.X.exe
+      1. Version management  -  bump VERSION (Trion.Web and Trion.Web.Window read it)
+      2. package-trion-web   -  the Windows release: Trion.Web + its updater, self-contained,
+                                 and Trion.exe (the window), also the signed self-update zip
+      3. Inno Setup (ISCC)   -  compile TrionSetup.iss into TrionSetup-X.X.X.exe: installs
+                                 that folder to Program Files, the TrionWeb service and Trion.exe
       4. Collect output       -  installer + version.txt copied to dist\
+
+    Trion Desktop (the WPF app) is retired: this installer replaces it (see TrionSetup.iss).
 
     ISCC is discovered automatically in:
       - PATH
@@ -28,7 +32,7 @@
     Do NOT change any version numbers — useful for rebuilding without a new release.
 
 .PARAMETER SkipPublish
-    Skip dotnet publish and reuse the existing publish output in dist\publish\.
+    Skip package-trion-web.ps1 and reuse dist\TrionWeb-<version>-windows\.
 
 .PARAMETER Help
     Show this help and exit.
@@ -64,14 +68,12 @@ if ($Help) {
 # ── Paths ─────────────────────────────────────────────────────────────────────
 $ScriptDir    = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot     = Split-Path -Parent $ScriptDir
-$DesktopProj  = Join-Path $RepoRoot 'src\Trion.Desktop\Trion.Desktop.csproj'
-$UpdaterProj  = Join-Path $RepoRoot 'src\Trion.Updater\Trion.Updater.csproj'
+$PackageWeb   = Join-Path $ScriptDir 'package-trion-web.ps1'
 $InstallerIss = Join-Path $RepoRoot 'installer\TrionSetup.iss'
 $VersionFile  = Join-Path $RepoRoot 'VERSION'
 
 if (-not $Output) { $Output = Join-Path $RepoRoot 'dist' }
 
-$PublishDir  = Join-Path $Output 'publish'
 $BuildDir    = Join-Path $RepoRoot 'Build'
 
 # ── Installer bitmap generation (TrionBlue Dark — matches TrionBlueDarkTheme.xaml) ──
@@ -199,8 +201,7 @@ function Die([string]$msg)  { Write-Host "`n  [x]  ERROR: $msg`n" -ForegroundCol
 
 # ── Pre-flight ────────────────────────────────────────────────────────────────
 if (-not (Test-Path $VersionFile))   { Die "VERSION file not found at $VersionFile" }
-if (-not (Test-Path $DesktopProj))   { Die "Trion.Desktop.csproj not found at $DesktopProj" }
-if (-not (Test-Path $UpdaterProj))   { Die "Trion.Updater.csproj not found at $UpdaterProj" }
+if (-not (Test-Path $PackageWeb))    { Die "package-trion-web.ps1 not found at $PackageWeb" }
 if (-not (Test-Path $InstallerIss))  { Die "TrionSetup.iss not found at $InstallerIss" }
 
 if (-not $SkipPublish) {
@@ -250,22 +251,7 @@ if (-not $NoBump) {
     }
     $version = "$r.$f.$b.$n"
     Set-Content -Path $VersionFile -Value $version -NoNewline
-    Ok "Version bumped: $current -> $version"
-
-    # Sync into Trion.Desktop.csproj
-    $xml  = Get-Content $DesktopProj -Raw
-    $xml  = $xml -replace '<Version>[^<]*</Version>',                 "<Version>$version</Version>"
-    $xml  = $xml -replace '<AssemblyVersion>[^<]*</AssemblyVersion>', "<AssemblyVersion>$version</AssemblyVersion>"
-    $xml  = $xml -replace '<FileVersion>[^<]*</FileVersion>',         "<FileVersion>$version</FileVersion>"
-    Set-Content -Path $DesktopProj -Value $xml -NoNewline
-    Ok "Synced into Trion.Desktop.csproj"
-
-    # Sync into Trion.Updater.csproj
-    $xmlU = Get-Content $UpdaterProj -Raw
-    $xmlU = $xmlU -replace '<AssemblyVersion>[^<]*</AssemblyVersion>', "<AssemblyVersion>$version</AssemblyVersion>"
-    $xmlU = $xmlU -replace '<FileVersion>[^<]*</FileVersion>',         "<FileVersion>$version</FileVersion>"
-    Set-Content -Path $UpdaterProj -Value $xmlU -NoNewline
-    Ok "Synced into Trion.Updater.csproj"
+    Ok "Version bumped: $current -> $version  (Trion.Web and Trion.Web.Window read VERSION)"
 
 } else {
     $version = $current
@@ -282,72 +268,25 @@ Info "$f  features"
 Info "$b  bugfixes"
 Info "$n  build number"
 
-# ── 2. dotnet publish (self-contained, win-x64, single-file) ─────────────────
-Section '2/4  dotnet publish  (self-contained win-x64)'
+# ── 2. The Windows release (package-trion-web.ps1) ──────────────────────────
+Section '2/4  Windows release  (package-trion-web.ps1)'
 
+$PublishDir = Join-Path $Output "TrionWeb-$version-windows"
 if ($SkipPublish) {
-    if (-not (Test-Path "$PublishDir\Trion.Desktop.exe")) {
-        Die "No publish output at $PublishDir\Trion.Desktop.exe — remove -SkipPublish to rebuild."
+    if (-not (Test-Path "$PublishDir\Trion.Web.exe")) {
+        Die "No release folder at $PublishDir — remove -SkipPublish to build it."
     }
-    Info "Reusing existing publish output at $PublishDir"
+    Info "Reusing $PublishDir"
 } else {
-    if (Test-Path $PublishDir) { Remove-Item $PublishDir -Recurse -Force }
-    New-Item -ItemType Directory -Path $PublishDir -Force | Out-Null
-
-    # ── Trion.Desktop ─────────────────────────────────────────────────────────
-    # Note: AfterTargets="Build" in the csproj also builds Trion.Updater and
-    # copies it to the output; we overwrite it with a proper publish below.
-    Write-Host ''
-    Info "Publishing Trion.Desktop..."
-    $desktopArgs = @(
-        'publish', $DesktopProj,
-        '--configuration', 'Release',
-        '--runtime',       'win-x64',
-        '--self-contained', 'true',
-        '-p:PublishSingleFile=true',
-        '-p:IncludeNativeLibrariesForSelfExtract=true',
-        '-p:DebugType=none',
-        "-p:Version=$version",
-        '--output', $PublishDir,
-        '--nologo'
-    )
-    & dotnet @desktopArgs
-    if ($LASTEXITCODE -ne 0) { Die "dotnet publish Trion.Desktop failed (exit $LASTEXITCODE)." }
-    Ok "Trion.Desktop.exe  ->  $PublishDir"
-
-    # ── Trion.Updater ─────────────────────────────────────────────────────────
-    Write-Host ''
-    Info "Publishing Trion.Updater..."
-    $updaterArgs = @(
-        'publish', $UpdaterProj,
-        '--configuration', 'Release',
-        '--runtime',       'win-x64',
-        '--self-contained', 'true',
-        '-p:PublishSingleFile=true',
-        '-p:IncludeNativeLibrariesForSelfExtract=true',
-        '-p:DebugType=none',
-        "-p:AssemblyVersion=$version",
-        "-p:FileVersion=$version",
-        '--output', $PublishDir,
-        '--nologo'
-    )
-    & dotnet @updaterArgs
-    if ($LASTEXITCODE -ne 0) { Die "dotnet publish Trion.Updater failed (exit $LASTEXITCODE)." }
-    Ok "Trion.Updater.exe  ->  $PublishDir"
+    # Self-contained Trion.Web + updater\ + Trion.exe, plus the signed zip for /admin/trion-web-releases
+    & $PackageWeb -Os windows -Output $Output
 }
 
-# Verify both exes are present
-if (-not (Test-Path "$PublishDir\Trion.Desktop.exe")) { Die "Trion.Desktop.exe missing from $PublishDir" }
-if (-not (Test-Path "$PublishDir\Trion.Updater.exe")) { Die "Trion.Updater.exe missing from $PublishDir" }
-
-$desktopSize = [math]::Round((Get-Item "$PublishDir\Trion.Desktop.exe").Length / 1MB, 1)
-$updaterSize = [math]::Round((Get-Item "$PublishDir\Trion.Updater.exe").Length / 1MB, 1)
-Info "Trion.Desktop.exe  ${desktopSize} MB"
-Info "Trion.Updater.exe  ${updaterSize} MB"
-
-# Write version.txt into the publish dir so the ISS can include it
-Set-Content -Path "$PublishDir\version.txt" -Value $version -NoNewline
-Ok "version.txt  ($version)"
+if (-not (Test-Path "$PublishDir\Trion.Web.exe"))                 { Die "Trion.Web.exe missing from $PublishDir" }
+if (-not (Test-Path "$PublishDir\Trion.exe"))                     { Die "Trion.exe missing from $PublishDir" }
+if (-not (Test-Path "$PublishDir\updater\Trion.Web.Updater.exe")) { Die "updater\Trion.Web.Updater.exe missing from $PublishDir" }
+$folderMB = [math]::Round(((Get-ChildItem $PublishDir -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+Info "Release folder  $PublishDir  (${folderMB} MB)"
 
 # ── 2.5. Code-sign executables (optional) ────────────────────────────────────
 # Uses signtool.exe (Windows SDK) instead of Set-AuthenticodeSignature.
@@ -388,15 +327,20 @@ if (Test-Path $ThumbFile) {
             # InvalidCastFromStringToInteger at the foreach variable-binding step for
             # ANY string array iteration, regardless of the loop body content.
             # Two explicit blocks are simpler and completely avoid the engine bug.
-            if (Test-Path "$PublishDir\Trion.Desktop.exe") {
-                & $signtool sign /fd SHA256 /sha1 $thumbprint "$PublishDir\Trion.Desktop.exe"
-                if ($LASTEXITCODE -eq 0) { Ok 'Signed  Trion.Desktop.exe' }
-                else { Warn "signtool exit $LASTEXITCODE for Trion.Desktop.exe — continuing" }
+            if (Test-Path "$PublishDir\Trion.exe") {
+                & $signtool sign /fd SHA256 /sha1 $thumbprint "$PublishDir\Trion.exe"
+                if ($LASTEXITCODE -eq 0) { Ok 'Signed  Trion.exe' }
+                else { Warn "signtool exit $LASTEXITCODE for Trion.exe — continuing" }
             }
-            if (Test-Path "$PublishDir\Trion.Updater.exe") {
-                & $signtool sign /fd SHA256 /sha1 $thumbprint "$PublishDir\Trion.Updater.exe"
-                if ($LASTEXITCODE -eq 0) { Ok 'Signed  Trion.Updater.exe' }
-                else { Warn "signtool exit $LASTEXITCODE for Trion.Updater.exe — continuing" }
+            if (Test-Path "$PublishDir\Trion.Web.exe") {
+                & $signtool sign /fd SHA256 /sha1 $thumbprint "$PublishDir\Trion.Web.exe"
+                if ($LASTEXITCODE -eq 0) { Ok 'Signed  Trion.Web.exe' }
+                else { Warn "signtool exit $LASTEXITCODE for Trion.Web.exe — continuing" }
+            }
+            if (Test-Path "$PublishDir\updater\Trion.Web.Updater.exe") {
+                & $signtool sign /fd SHA256 /sha1 $thumbprint "$PublishDir\updater\Trion.Web.Updater.exe"
+                if ($LASTEXITCODE -eq 0) { Ok 'Signed  Trion.Web.Updater.exe' }
+                else { Warn "signtool exit $LASTEXITCODE for Trion.Web.Updater.exe — continuing" }
             }
         }
     }
@@ -451,9 +395,6 @@ Ok "Installer:   $($InstallerExe.Name)  (${installerSizeMB} MB)"
 Set-Content -Path (Join-Path $Output 'version.txt') -Value $version -NoNewline
 Ok "version.txt  ($version)"
 
-# Clean publish temp
-Remove-Item $PublishDir -Recurse -Force -ErrorAction SilentlyContinue
-Ok "Cleaned $PublishDir"
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 Write-Host ''
@@ -462,11 +403,13 @@ Write-Host "  Build complete!  Version $version" -ForegroundColor Green
 Write-Host '==========================================' -ForegroundColor Green
 Write-Host ''
 Write-Host "  Installer    $DestExe" -ForegroundColor White
-Write-Host "               ${installerSizeMB} MB  - self-contained, no .NET required on target"
+Write-Host "               ${installerSizeMB} MB  - self-contained; installs the TrionWeb service and Trion.exe"
+Write-Host "               (downloads the WebView2 runtime only where Windows lacks it)"
 Write-Host ''
 Write-Host "  version.txt  $(Join-Path $Output 'version.txt')" -ForegroundColor White
 Write-Host ''
 Write-Host 'Distribute:' -ForegroundColor Cyan
-Write-Host "  Share $($InstallerExe.Name) with users."
-Write-Host "  Upload version.txt to your update server for the in-app update check."
+Write-Host "  Share $($InstallerExe.Name) with users (the download page)."
+Write-Host "  Upload TrionWeb-$version-windows.zip + .sig at /admin/trion-web-releases: installs update from it."
+Write-Host "  package-release.ps1 also zips it as the old Trion Desktop's last update (Admin -> Trion Desktop on Phoenix)."
 Write-Host ''
