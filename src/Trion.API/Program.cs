@@ -70,7 +70,8 @@ builder.Services.AddRateLimiter(o =>
 // -- CORS ----------------------------------------------------------------------
 builder.Services.AddCors(o =>
     o.AddDefaultPolicy(p => p
-        .WithOrigins("https://flying-phoenix.dev", "https://www.flying-phoenix.dev")
+        // The websites that may call this API from a browser: Cors:AllowedOrigins in appsettings. None by default.
+        .WithOrigins(builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
         .AllowAnyMethod()
         .AllowAnyHeader()));
 
