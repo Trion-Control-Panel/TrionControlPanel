@@ -10,7 +10,7 @@
          package only: never on Trion.Core, Trion.UI or Trion.Web directly. -->
     <IsPackable>true</IsPackable>
     <PackageId>Trion.Plugins.Sdk</PackageId>
-    <Version>2.13.0</Version>
+    <Version>2.14.0</Version>
     <Authors>Trion</Authors>
     <Description>Public contract (ITrionPlugin and host-service interfaces) for building Trion Control Panel plugins.</Description>
     <!-- A Razor library since 2.6: it also carries the shared UI pieces (Components/) every
